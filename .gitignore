@@ -1,0 +1,10 @@
+data/
+cache/
+faces.db
+__pycache__/
+model_facenet*.pt
+results_15epochs/
+*.csv
+*.png
+*.docx
+.DS_Store

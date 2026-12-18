@@ -1,0 +1,11 @@
+{
+  "model": "facenet",
+  "backbone": "inception",
+  "threshold": 0.9685,
+  "verification_threshold": 0.6918,
+  "embedding_dim": 512,
+  "img_size": 112,
+  "lfw_accuracy": 0.8715,
+  "lfw_auc": 0.9424,
+  "eer": 0.1283
+}
