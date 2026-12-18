@@ -14,17 +14,32 @@ import streamlit as st
 from streamlit import runtime
 
 # ============================================================ 1. start-up
+# The colours of the page (this replaces the old .streamlit/config.toml file).
+THEME = {"base": "light", "primaryColor": "#B5775A", "backgroundColor": "#FBF8F3",
+         "secondaryBackgroundColor": "#F4EDE3", "textColor": "#2B211B"}
+
 if not runtime.exists():          # started with "python app.py": open Streamlit with the light colours
     import subprocess
     here = os.path.dirname(os.path.abspath(__file__))
-    cmd = [sys.executable, "-m", "streamlit", "run", os.path.abspath(__file__),
-           "--theme.base", "light", "--theme.primaryColor", "#B5775A", "--theme.backgroundColor", "#FBF8F3",
-           "--theme.secondaryBackgroundColor", "#F4EDE3", "--theme.textColor", "#2B211B",
-           "--browser.gatherUsageStats", "false"]
+    cmd = [sys.executable, "-m", "streamlit", "run", os.path.abspath(__file__), "--browser.gatherUsageStats", "false"]
+    for _k, _v in THEME.items():
+        cmd += [f"--theme.{_k}", _v]
     try:
         raise SystemExit(subprocess.call(cmd, cwd=here, env={**os.environ, "VISAGE_LOCAL": "1"}))
     except KeyboardInterrupt:
         raise SystemExit(0)
+
+# Online (Streamlit Cloud) nobody starts the app with those flags, so the app sets the theme itself. Streamlit reads it
+# at the start of every run, so the very first run of a fresh server needs one quick extra run to pick it up.
+from streamlit import config as _st_config
+
+_already_light = _st_config.get_option("theme.base") == "light"
+for _k, _v in THEME.items():
+    _st_config.set_option(f"theme.{_k}", _v)
+_st_config.set_option("browser.gatherUsageStats", False)
+if not _already_light and not st.session_state.get("_theme_run"):
+    st.session_state["_theme_run"] = True
+    st.rerun()
 
 import base64
 import datetime as dt
@@ -42,7 +57,7 @@ import cv2
 import numpy as np
 import pandas as pd
 from sqlalchemy import (Column, DateTime, Float, ForeignKey, Integer, LargeBinary, MetaData, String, Table, case,
-                        create_engine, delete, event, func, insert, select, update)
+                        create_engine, delete, event, func, insert, select, text, update)
 
 from model import FaceDetector, align_face, embed, get_device, head_pose, load_model
 
@@ -358,8 +373,31 @@ def _bytes(x):
     return bytes(x) if x is not None else None
 
 
+def _create_tables():
+    """Create the tables once. In Postgres a lock makes two simultaneous visitors wait for each other (without it both
+    try to create the same table and one of them crashes)."""
+    eng_ = _engine()
+    for attempt in range(3):
+        try:
+            with eng_.begin() as conn:
+                if eng_.dialect.name == "postgresql":
+                    conn.execute(text("SELECT pg_advisory_xact_lock(727274)"))
+                _META.create_all(conn)
+            return
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(0.5)                       # another visitor created the tables a moment ago: just check again
+
+
+@st.cache_resource(show_spinner=False)
+def _tables_ready():
+    _create_tables()
+    return True
+
+
 def db_init():
-    _META.create_all(_engine())
+    _tables_ready()
 
 
 def db_add_user(name, shots, photo=None):
