@@ -56,6 +56,14 @@ import time
 import cv2
 import numpy as np
 import pandas as pd
+
+try:                                                    # live camera in the browser (pip install streamlit-webrtc)
+    import av
+    from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
+    HAVE_WEBRTC = True
+except Exception:
+    HAVE_WEBRTC = False
+    VideoProcessorBase = object
 from sqlalchemy import (Column, DateTime, Float, ForeignKey, Integer, LargeBinary, MetaData, String, Table, case,
                         create_engine, delete, event, func, insert, select, text, update)
 
@@ -767,7 +775,15 @@ def new_br():
     return {"phase": "front", "tries": 0, "uid": None, "name": "", "score": None, "arr": None, "state": "idle", "sub": ""}
 
 
+def new_bra():
+    """State of the automatic recognition (live camera in the browser)."""
+    return {"active": False, "result": None}
+
+
 ss = st.session_state
+ss.setdefault("wkey", 0)
+ss.setdefault("photo_mode", False)
+ss.setdefault("bra", new_bra())
 ss.setdefault("be", new_be())
 ss.setdefault("br", new_br())
 ss.setdefault("reg_stage", "idle")       # idle | scanning | naming
@@ -782,7 +798,8 @@ PAGES = [("Home", "home"), ("Enroll", "face"), ("Recognize", "lock_open"), ("Peo
 def go(name):
     """Open a page. Also stops any camera that is running."""
     ss.page, ss.live, ss.reg_stage = name, False, "idle"
-    ss.be, ss.br = new_be(), new_br()
+    ss.be, ss.br, ss.bra = new_be(), new_br(), new_bra()
+    ss.wkey += 1
 
 
 def start_scan():
@@ -824,6 +841,10 @@ thr, cam_idx, liveness, sens, margin = ss["thr"], ss["cam"], ss["live_check"], s
 def admin_ok():
     """True when no ADMIN_PASSWORD is set (your own computer) or the right password was typed."""
     return (not get_secret("ADMIN_PASSWORD")) or bool(ss.get("admin_ok"))
+
+
+def admin_logout():
+    ss.admin_ok = False
 
 
 def admin_gate():
@@ -944,7 +965,7 @@ def page_register():
         note(kind="error", text=NO_MODEL)
         return
     if not use_live():
-        page_register_browser()
+        page_register_auto() if web_auto() else page_register_browser()
         return
     S = ss.scan
     left, right = st.columns([1.15, 1], gap="large")
@@ -1018,9 +1039,10 @@ def enroll_step(S, res, now):
         return ("Position your face inside the circle" if S["stage"] == "center" else "Keep your face in the circle"), TAN
     box = res["box"]
     S["yaw"], S["pitch"] = 0.5 * S["yaw"] + 0.5 * res["yaw"], 0.5 * S["pitch"] + 0.5 * res["pitch"]
-    size_ok = (box[2] - box[0]) >= 0.20 * W
+    fh, fw = res["frame"].shape[:2]
+    size_ok = (box[2] - box[0]) >= 0.20 * fw
     if S["stage"] == "center":
-        centered = abs((box[0] + box[2]) / 2 - W / 2) < 0.22 * W and abs((box[1] + box[3]) / 2 - H / 2) < 0.28 * H
+        centered = abs((box[0] + box[2]) / 2 - fw / 2) < 0.22 * fw and abs((box[1] + box[3]) / 2 - fh / 2) < 0.28 * fh
         ok = size_ok and centered and abs(S["yaw"]) < 0.12
         hint = ("Move a little closer" if not size_ok else "Center your face in the circle" if not centered
                 else "Look straight at the camera" if abs(S["yaw"]) >= 0.12 else "Perfect, hold still")
@@ -1145,7 +1167,7 @@ def page_recognize():
         note(kind="warn", text="Nobody is enrolled yet. Open **Enroll** first.")
         return
     if not use_live():
-        page_recognize_browser(ids, names, vecs)
+        page_recognize_auto(ids, names, vecs) if web_auto() else page_recognize_browser(ids, names, vecs)
         return
     left, right = st.columns([1.15, 1], gap="large")
     video = left.empty()
@@ -1394,6 +1416,8 @@ def be_cancel():
 
 def page_register_browser():
     B, n = ss.be, len(BROWSER_POSES)
+    if HAVE_WEBRTC:
+        st.button("Back to the automatic camera", on_click=set_photo_mode, args=(False,))
     left, right = st.columns([1.1, 1], gap="large")
     video = left.empty()
 
@@ -1482,6 +1506,8 @@ def br_retake():
 
 def page_recognize_browser(ids, names, vecs):
     B = ss.br
+    if HAVE_WEBRTC:
+        st.button("Back to the automatic camera", on_click=set_photo_mode, args=(False,))
     left, right = st.columns([1.1, 1], gap="large")
     video = left.empty()
 
@@ -1540,11 +1566,407 @@ def page_recognize_browser(ids, names, vecs):
         st.rerun()
 
 
+# ======================================================= AUTOMATIC CAMERA (live video from the visitor's own browser)
+def rtc_config():
+    """How the visitor's browser and the server find each other. Add TURN_URL / TURN_USERNAME / TURN_CREDENTIAL secrets
+    (a free TURN service) if the camera does not connect on a strict network."""
+    servers = [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]}]
+    turn = get_secret("TURN_URL")
+    if turn:
+        servers.append({"urls": [u.strip() for u in str(turn).split(",") if u.strip()],
+                        "username": str(get_secret("TURN_USERNAME", "")), "credential": str(get_secret("TURN_CREDENTIAL", ""))})
+    return {"iceServers": servers}
+
+
+def web_auto():
+    """Automatic live camera whenever the streaming package is installed and the visitor has not asked for photo mode."""
+    return HAVE_WEBRTC and not ss.get("photo_mode")
+
+
+def set_photo_mode(on):
+    ss.photo_mode = on
+    ss.be, ss.br, ss.bra = new_be(), new_br(), new_bra()
+    ss.wkey += 1
+
+
+def restart_stream():
+    ss.be, ss.bra = new_be(), new_bra()
+    ss.wkey += 1
+
+
+def start_scan_web():
+    ss.bra["active"] = True
+
+
+def analyse_frame(engine, frame):
+    """Find the face in one video picture and compute its embedding. None if there is no usable face."""
+    det = engine["detector"].detect(frame, max_side=320)
+    if det is None:
+        return None
+    box, pts, _ = det
+    crop = align_face(frame, pts)
+    if crop is None:
+        return None
+    yaw, pitch = head_pose(pts)
+    return {"box": box, "yaw": yaw, "pitch": pitch, "emb": embed_one(engine, crop), "frame": frame}
+
+
+class WebScan(VideoProcessorBase):
+    """Lives inside one visitor's live video connection. It draws the Face-ID ring on every picture and runs the whole
+    scan by itself: no button to press, photos are taken automatically at the right moment."""
+
+    def __init__(self, mode, engine, cfg=None, gallery=None):
+        self.mode, self.eng, self.cfg, self.gallery = mode, engine, cfg or {}, gallery
+        self.lock, self._stop = threading.Lock(), threading.Event()
+        self.frame, self.fid, self.res, self.rid, self.last_rid = None, 0, None, 0, -1
+        self.error, self.done, self.result, self.canvas = None, False, None, None
+        self.t0 = self.prev = self.started = time.time()
+        self.hint, self.pct, self.stage = "Position your face inside the circle", 0, "center"
+        self.S, self.anim = new_scan(), [0.0] * SECTORS
+        self.sm = {"u": 0.0, "v": 0.0, "box": None, "target": None}
+        self.box_col = TAN
+        self.recent, self.challenge, self.unknown_n = [], None, 0
+        self.cur = {"state": "idle", "name": "", "arrow": None, "closest": ""}
+        threading.Thread(target=self._analyse, daemon=True).start()
+
+    def on_ended(self):
+        self._stop.set()
+
+    # ---- the AI runs on its own thread so the video never waits for it
+    def _analyse(self):
+        seen = -1
+        try:
+            while not self._stop.is_set():
+                with self.lock:
+                    f, fid = self.frame, self.fid
+                if f is None or fid == seen:
+                    time.sleep(0.01)
+                    continue
+                seen = fid
+                res = analyse_frame(self.eng, f)
+                with self.lock:
+                    self.res, self.rid = res, self.rid + 1
+        except Exception as e:
+            self.error = repr(e)
+
+    def recv(self, frame):
+        img = cv2.flip(frame.to_ndarray(format="rgb24"), 1)                 # mirrored, like a selfie
+        h, w = img.shape[:2]
+        if max(h, w) > 640:
+            k = 640 / max(h, w)
+            img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+        now = time.time()
+        dt_, self.prev = min(0.1, now - self.prev), now
+        with self.lock:
+            self.frame, self.fid = img, self.fid + 1
+            res, rid = self.res, self.rid
+        try:
+            if rid != self.last_rid:
+                self.last_rid = rid
+                self._on_result(res, now)
+            canvas = self._draw(img, now, dt_)
+        except Exception as e:
+            self.error = repr(e)
+            canvas = camera_canvas(img)
+        out = cv2.resize(canvas, (480, 540), interpolation=cv2.INTER_AREA)
+        self.canvas = out
+        return av.VideoFrame.from_ndarray(out, format="rgb24")
+
+    # ---- what a new face analysis means
+    def _on_result(self, res, now):
+        if self.done:
+            return
+        self.sm["target"] = res["box"] if res is not None else None
+        if self.mode == "enroll":
+            self.hint, self.box_col = enroll_step(self.S, res, now)
+            self.stage = self.S["stage"]
+            if sum(self.S["filled"]) >= 22 and sum(self.S["hit"]) >= 8:
+                self.done = True
+            return
+        self._decide(res, now)
+
+    def _finish(self, result):
+        self.result, self.done = result, True
+
+    def _decide(self, res, now):
+        ids, names, vecs = self.gallery
+        thr_, margin_, live_ = self.cfg["thr"], self.cfg["margin"], self.cfg["liveness"]
+        state, name, arrow, closest = "idle", "", None, ""
+        if res is not None:
+            uid, who, score, second = identify(res["emb"], ids, names, vecs)
+            closest = who
+            matched = score >= thr_ and (score - second) >= margin_
+            self.recent = (self.recent + [who if matched else None])[-5:]
+            state, ch = "checking", self.challenge
+            if ch:
+                state, name, arrow = "liveness", ch["name"], ch["dir"]
+                if (res["yaw"] < -LIVE_YAW) if ch["dir"] == "left" else (res["yaw"] > LIVE_YAW):
+                    self._finish({"state": "granted", "uid": ch["uid"], "name": ch["name"], "score": ch["score"]})
+                elif now - ch["t"] > 8:
+                    self._finish({"state": "failed", "uid": ch["uid"], "name": ch["name"], "score": ch["score"]})
+            elif matched and self.recent.count(who) >= 3:
+                self.unknown_n = 0
+                if live_:
+                    self.challenge = {"name": who, "uid": uid, "score": score, "t": now, "dir": random.choice(["left", "right"])}
+                else:
+                    self._finish({"state": "granted", "uid": uid, "name": who, "score": score})
+            elif matched:
+                self.unknown_n = 0
+            else:
+                self.unknown_n += 1
+                if self.unknown_n >= 4:
+                    state = "unknown"
+                if self.unknown_n >= 14:
+                    self._finish({"state": "unknown", "uid": None, "name": "", "score": score, "closest": who})
+            self.cur_score = score
+        else:
+            self.recent, self.unknown_n = [], 0
+            if self.challenge and now - self.challenge["t"] > 8:
+                self._finish({"state": "failed", "uid": self.challenge["uid"], "name": self.challenge["name"],
+                              "score": self.challenge["score"]})
+        if not self.done and now - self.started > 45:
+            self._finish({"state": "timeout"})
+        self.cur = {"state": state, "name": name, "arrow": arrow, "closest": closest}
+
+    # ---- the picture the visitor sees
+    def _smooth_box(self, dt_):
+        tb = self.sm["target"]
+        if tb is None:
+            self.sm["box"] = None
+        else:
+            tb = np.array(tb, float)
+            self.sm["box"] = tb if self.sm["box"] is None else self.sm["box"] + (tb - self.sm["box"]) * min(1.0, dt_ * 12)
+
+    def _draw(self, img, now, dt_):
+        fh, fw = img.shape[:2]
+        t = now - self.t0
+        self._smooth_box(dt_)
+        box = self.sm["box"]
+        canvas = camera_canvas(img)
+        if self.mode == "enroll":
+            S = self.S
+            for k in range(SECTORS):
+                self.anim[k] += ((1.0 if S["filled"][k] else 0.0) - self.anim[k]) * min(1.0, dt_ * 8)
+            u, v = head_vector(S) if (S["stage"] == "orbit" and box is not None) else (0.0, 0.0)
+            self.sm["u"] += (u - self.sm["u"]) * min(1.0, dt_ * 10)
+            self.sm["v"] += (v - self.sm["v"]) * min(1.0, dt_ * 10)
+            shown, target = self.hint, None
+            if S["stage"] == "orbit":
+                start = (S["last_s"] if S["last_s"] is not None else -1) + 1
+                target = next(((start + i) % SECTORS for i in range(SECTORS) if not S["filled"][(start + i) % SECTORS]), None)
+                if not shown:
+                    shown = ("Slowly move your head " + direction_words(target)) if target is not None else "Keep going, nearly there"
+            if self.done:
+                draw_ring(canvas, [1.0] * SECTORS, success=True)
+                draw_check(canvas)
+                shown = "Scan complete"
+            elif S["stage"] == "center":
+                draw_ring(canvas, None, t, wave=True)
+            else:
+                draw_ring(canvas, self.anim, t)
+                if target is not None:
+                    draw_target(canvas, target, t)
+            if box is not None and not self.done:
+                draw_brackets(canvas, box_to_canvas(box, fw, fh), self.box_col)
+                if S["stage"] == "orbit":
+                    draw_head_marker(canvas, self.sm["u"], self.sm["v"])
+            draw_hint(canvas, shown)
+            self.hint = shown if not self.done else self.hint
+            self.stage = S["stage"]
+            self.pct = 100 if self.done else (int(10 * S["center_n"] / 2 + 90 * sum(S["filled"]) / SECTORS)
+                                              if S["stage"] == "orbit" else int(10 * S["center_n"] / 2))
+            return canvas
+        # recognition
+        cur = self.cur
+        state, name, arrow = cur["state"], cur["name"], cur["arrow"]
+        if self.done and self.result:
+            r = self.result
+            state, name = {"granted": ("granted", r["name"]), "unknown": ("unknown", ""), "failed": ("unknown", ""),
+                           "timeout": ("idle", "")}[r["state"]]
+        if state == "granted":
+            canvas = camera_canvas(img, wash=SAGE, wash_alpha=0.10)
+            draw_ring(canvas, [1.0] * SECTORS, success=True)
+            draw_check(canvas)
+            col, hint = SAGE, f"Welcome, {name}"
+        elif state == "unknown":
+            draw_ring(canvas, None, color_empty=(214, 160, 154))
+            col, hint = ROSE, "Not recognised"
+        elif state == "liveness":
+            draw_ring(canvas, None, t, wave=True, tone=GOLD)
+            draw_chevrons(canvas, arrow, t)
+            col, hint = GOLD, f"{name}, turn your head {arrow}"
+        else:
+            draw_ring(canvas, None, t, wave=True)
+            draw_scan_arc(canvas, t)
+            col, hint = TAN, ("Looking for you..." if box is not None else "Show your face to the camera")
+        if box is not None and not self.done:
+            draw_brackets(canvas, box_to_canvas(box, fw, fh), col)
+        draw_hint(canvas, hint)
+        self.hint = hint
+        return canvas
+
+
+def start_stream(key, factory):
+    return webrtc_streamer(
+        key=key, mode=WebRtcMode.SENDRECV, rtc_configuration=rtc_config(), video_processor_factory=factory,
+        media_stream_constraints={"video": {"facingMode": "user", "width": {"ideal": 640}, "height": {"ideal": 480},
+                                            "frameRate": {"ideal": 24}}, "audio": False},
+        async_processing=True, desired_playing_state=True,
+        video_html_attrs={"style": {"width": "100%", "borderRadius": "24px"}, "controls": False, "autoPlay": True,
+                          "playsInline": True, "muted": True},
+        translations={"start": "Start camera", "stop": "Stop camera", "select_device": "Choose camera",
+                      "media_api_not_available": "This browser cannot use the camera here. Try Chrome or Safari.",
+                      "device_ask_permission": "Tap Allow when your browser asks to use the camera.",
+                      "device_not_available": "No camera was found on this device.",
+                      "device_access_denied": "Camera access is blocked. Allow the camera in your browser settings, then reload."})
+
+
+def page_register_auto():
+    B = ss.be
+    left, right = st.columns([1.1, 1], gap="large")
+    if not B["active"]:                                           # name and consent first
+        left.image(guide_gif(), width="stretch")
+        with right:
+            st.markdown(panel_html("Enroll with your camera",
+                                   "Just look at the camera and slowly move your head in a circle. Photos are taken "
+                                   "automatically. Use good light and take off sunglasses and hats.", None, 0),
+                        unsafe_allow_html=True)
+            with st.form("be_start_auto"):
+                name = st.text_input("Your name", placeholder="For example: Talal")
+                agree = st.checkbox("I agree that numbers describing my face, and one small portrait, are stored for this "
+                                    "project. I am enrolling myself.")
+                ok = st.form_submit_button("Start", type="primary", width="stretch")
+            if ok:
+                name = name.strip()
+                if not name:
+                    note(kind="error", text="Please type your name.")
+                elif name.lower() in [u["name"].lower() for u in db_list_users()]:
+                    note(kind="error", text="That name is already enrolled. Please use a different name.")
+                elif not agree:
+                    note(kind="error", text="Please tick the box to continue.")
+                else:
+                    ss.be = new_be()
+                    ss.be.update(active=True, name=name)
+                    st.rerun()
+            st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+        return
+
+    with left:
+        ctx = start_stream(f"enroll_cam_{ss.wkey}", lambda: WebScan("enroll", eng))
+    with right:
+        panel_ph = st.empty()
+        st.button("Cancel", on_click=restart_stream, width="stretch")
+        st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. "
+                                 "Then look at the screen.", None, 0), unsafe_allow_html=True)
+    last = None
+    while ctx.state.playing:
+        p = ctx.video_processor
+        if p is not None:
+            if p.error:
+                panel_ph.markdown(note_html("The live camera had a problem. Please use photo mode.", "error"),
+                                  unsafe_allow_html=True)
+                break
+            if p.done:
+                break
+            ui = (p.stage, p.pct, p.hint)
+            if ui != last:
+                panel_ph.markdown(panel_html("Center your face" if p.stage == "center" else "Move your head slowly",
+                                             p.hint, p.pct, 0 if p.stage == "center" else 1), unsafe_allow_html=True)
+                last = ui
+        time.sleep(0.25)
+    p = ctx.video_processor
+    if p is not None and p.done:                                  # all angles seen: store the person
+        S = p.S
+        if len(S["samples"]) < 3:
+            note(kind="error", text="We need at least 3 good photos. Please start again.")
+            st.button("Start again", on_click=restart_stream)
+            return
+        _, other_names, other_vecs = db_gallery()
+        look_alike = ""
+        if len(other_vecs):
+            sims = other_vecs @ np.stack([v for _, v in S["samples"]]).T
+            if sims.max() >= thr:
+                look_alike = f" Note: this face looks a lot like {other_names[int(np.argmax(sims.max(1)))]}."
+        db_add_user(B["name"], S["samples"], S["photo"])
+        ss.flash = f"{B['name']} is enrolled with {len(S['samples'])} photos.{look_alike}"
+        restart_stream()
+        st.rerun()
+
+
+def page_recognize_auto(ids, names, vecs):
+    R = ss.bra
+    left, right = st.columns([1.1, 1], gap="large")
+    if R["result"] is not None:                                   # a result is ready
+        r = R["result"]
+        left.image(r["canvas"], output_format="JPEG", width="stretch") if r.get("canvas") is not None else None
+        with right:
+            if r["state"] == "granted":
+                st.markdown(card_html("granted", r["name"], "Welcome back", None, None, db_get_photo(r["uid"])), unsafe_allow_html=True)
+            elif r["state"] == "failed":
+                st.markdown(card_html("unknown", "Not verified", "The head turn did not match. Please try again.", None, thr),
+                            unsafe_allow_html=True)
+            elif r["state"] == "unknown":
+                st.markdown(card_html("unknown", "", f"Closest: {r['closest']} · {r['score']:.2f}, needs {thr:.2f}",
+                                      r["score"], thr), unsafe_allow_html=True)
+            else:
+                note(kind="warn", text="We could not see a face in time. Face the light and try again.")
+            st.button("Scan again", type="primary", on_click=restart_stream, width="stretch")
+        return
+    if not R["active"]:
+        left.image(blank_canvas(), width="stretch")
+        with right:
+            st.markdown(panel_html("Ready when you are",
+                                   "Press the button, allow the camera, and look at the screen. "
+                                   "If you are enrolled, your name appears in a few seconds.", None, 0), unsafe_allow_html=True)
+            st.button("Start recognition", type="primary", on_click=start_scan_web, width="stretch")
+            st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+        return
+    cfg = {"thr": thr, "margin": margin, "liveness": liveness}
+    with left:
+        ctx = start_stream(f"rec_cam_{ss.wkey}", lambda: WebScan("recognize", eng, cfg, (ids, names, vecs)))
+    with right:
+        panel_ph = st.empty()
+        st.button("Cancel", on_click=restart_stream, width="stretch")
+        st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera.", None, 0),
+                      unsafe_allow_html=True)
+    last = None
+    while ctx.state.playing:
+        p = ctx.video_processor
+        if p is not None:
+            if p.error:
+                panel_ph.markdown(note_html("The live camera had a problem. Please use photo mode.", "error"),
+                                  unsafe_allow_html=True)
+                break
+            if p.done:
+                break
+            if p.hint != last:
+                panel_ph.markdown(panel_html("Recognising", p.hint, None, 0), unsafe_allow_html=True)
+                last = p.hint
+        time.sleep(0.25)
+    p = ctx.video_processor
+    if p is not None and p.done:
+        r = dict(p.result)
+        r["canvas"] = p.canvas
+        if r["state"] == "granted":
+            db_add_log(r["uid"], r["name"], r["score"], "granted")
+        elif r["state"] == "failed":
+            db_add_log(r["uid"], r["name"], r["score"], "liveness_failed")
+        elif r["state"] == "unknown":
+            db_add_log(None, "Unknown", r["score"], "unknown")
+        R["result"] = r
+        st.rerun()
+
+
 # ==================================================================== PEOPLE
 def page_people():
     hero("People", "Enrolled faces", "Everyone who has been enrolled. Once a person is added, their details are locked and cannot be edited or deleted here.")
     if not admin_gate():
         return
+    can_delete = bool(get_secret("ADMIN_PASSWORD")) and bool(ss.get("admin_ok"))      # only a logged-in admin
+    if can_delete:
+        st.button("Lock admin pages", on_click=admin_logout)
     users = db_list_users()
     if not users:
         note(kind="info", text="Nobody is enrolled yet. Open **Enroll** to add the first person.")
@@ -1562,6 +1984,12 @@ def page_people():
                     st.markdown(f'<div class="avatar">{html.escape(initials)}</div>', unsafe_allow_html=True)
                 st.markdown(f"#### {u['name']}")
                 st.caption(f"Enrolled {u['created_at'][:10]} at {u['created_at'][11:16]}  ·  {u['samples']} samples")
+                if can_delete:
+                    with st.popover("Admin: delete", width="stretch"):
+                        sure = st.checkbox("Yes, delete this person for good", key=f"ck{u['id']}")
+                        if st.button("Delete", key=f"dl{u['id']}", disabled=not sure, width="stretch"):
+                            db_delete_user(u["id"])
+                            st.rerun()
 
 
 # ================================================================== ACTIVITY
