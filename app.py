@@ -265,7 +265,12 @@ def _font(size):
                 break
             except OSError:
                 continue
-        _FONTS[size] = font or ImageFont.load_default()
+        if font is None:                                  # no font file on this server: use Pillow's built-in font
+            try:
+                font = ImageFont.load_default(size)       # Pillow 10.1 or newer: a clean font that can be any size
+            except Exception:
+                font = ImageFont.load_default()
+        _FONTS[size] = font
     return _FONTS[size]
 
 
@@ -965,7 +970,10 @@ def page_register():
         note(kind="error", text=NO_MODEL)
         return
     if not use_live():
-        page_register_auto() if web_auto() else page_register_browser()
+        if web_auto():
+            page_register_auto()
+        else:
+            page_register_browser()
         return
     S = ss.scan
     left, right = st.columns([1.15, 1], gap="large")
@@ -1167,7 +1175,10 @@ def page_recognize():
         note(kind="warn", text="Nobody is enrolled yet. Open **Enroll** first.")
         return
     if not use_live():
-        page_recognize_auto(ids, names, vecs) if web_auto() else page_recognize_browser(ids, names, vecs)
+        if web_auto():
+            page_recognize_auto(ids, names, vecs)
+        else:
+            page_recognize_browser(ids, names, vecs)
         return
     left, right = st.columns([1.15, 1], gap="large")
     video = left.empty()
@@ -1567,15 +1578,35 @@ def page_recognize_browser(ids, names, vecs):
 
 
 # ======================================================= AUTOMATIC CAMERA (live video from the visitor's own browser)
+@st.cache_data(ttl=3600, show_spinner=False)
+def _metered_servers(domain, key):
+    import requests
+    r = requests.get(f"https://{domain}/api/v1/turn/credentials", params={"apiKey": key}, timeout=6)
+    r.raise_for_status()
+    return r.json()
+
+
 def rtc_config():
-    """How the visitor's browser and the server find each other. Add TURN_URL / TURN_USERNAME / TURN_CREDENTIAL secrets
-    (a free TURN service) if the camera does not connect on a strict network."""
-    servers = [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]}]
+    """How the visitor's browser and the server find each other.
+    STUN is free and works on many home networks. Phones and strict networks usually need a TURN relay. Give one of:
+      METERED_DOMAIN + METERED_API_KEY               (free account at metered.ca, the app fetches the servers itself)
+      TURN_URL (comma separated) + TURN_USERNAME + TURN_CREDENTIAL     (any TURN provider)
+    Optional: FORCE_RELAY = "1" sends all video through the relay (most reliable on strict networks)."""
+    servers = [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"]}]
+    domain, key = get_secret("METERED_DOMAIN"), get_secret("METERED_API_KEY")
+    if domain and key:
+        try:
+            servers += _metered_servers(str(domain).strip(), str(key).strip())
+        except Exception:
+            pass
     turn = get_secret("TURN_URL")
     if turn:
         servers.append({"urls": [u.strip() for u in str(turn).split(",") if u.strip()],
                         "username": str(get_secret("TURN_USERNAME", "")), "credential": str(get_secret("TURN_CREDENTIAL", ""))})
-    return {"iceServers": servers}
+    cfg = {"iceServers": servers}
+    if str(get_secret("FORCE_RELAY", "")).lower() in ("1", "true", "yes"):
+        cfg["iceTransportPolicy"] = "relay"
+    return cfg
 
 
 def web_auto():
@@ -1856,9 +1887,10 @@ def page_register_auto():
     with right:
         panel_ph = st.empty()
         st.button("Cancel", on_click=restart_stream, width="stretch")
-        st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
-    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. "
-                                 "Then look at the screen.", None, 0), unsafe_allow_html=True)
+        st.button("No picture? Switch to photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
+    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. Your own "
+                                 "picture appears here within a few seconds. If it does not, tap Photo mode below.",
+                                 None, 0), unsafe_allow_html=True)
     last = None
     while ctx.state.playing:
         p = ctx.video_processor
@@ -1899,7 +1931,8 @@ def page_recognize_auto(ids, names, vecs):
     left, right = st.columns([1.1, 1], gap="large")
     if R["result"] is not None:                                   # a result is ready
         r = R["result"]
-        left.image(r["canvas"], output_format="JPEG", width="stretch") if r.get("canvas") is not None else None
+        if r.get("canvas") is not None:
+            left.image(r["canvas"], output_format="JPEG", width="stretch")
         with right:
             if r["state"] == "granted":
                 st.markdown(card_html("granted", r["name"], "Welcome back", None, None, db_get_photo(r["uid"])), unsafe_allow_html=True)
@@ -1928,9 +1961,10 @@ def page_recognize_auto(ids, names, vecs):
     with right:
         panel_ph = st.empty()
         st.button("Cancel", on_click=restart_stream, width="stretch")
-        st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
-    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera.", None, 0),
-                      unsafe_allow_html=True)
+        st.button("No picture? Switch to photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
+    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. Your own "
+                                 "picture appears here within a few seconds. If it does not, tap Photo mode below.",
+                                 None, 0), unsafe_allow_html=True)
     last = None
     while ctx.state.playing:
         p = ctx.video_processor
@@ -1997,6 +2031,13 @@ def page_activity():
     hero("Activity", "Every attempt, on record", "Filter by date, check similarity scores and download the log.")
     if not admin_gate():
         return
+    if get_secret("ADMIN_PASSWORD") and ss.get("admin_ok"):                        # only a logged-in admin
+        with st.popover("Admin: clear all history", width="stretch"):
+            st.caption("This removes every row of the activity log. Enrolled people are not touched.")
+            sure_log = st.checkbox("Yes, delete the whole history for good", key="ck_clear_log")
+            if st.button("Delete all history", key="btn_clear_log", disabled=not sure_log, width="stretch"):
+                db_clear_logs()
+                st.rerun()
     today = dt.date.today()
     rng = st.date_input("Date range", value=(today - dt.timedelta(days=7), today))
     start, end = (rng[0], rng[1]) if isinstance(rng, (tuple, list)) and len(rng) == 2 else (rng, rng)
