@@ -50,20 +50,14 @@ import json
 import math
 import random
 import re
+import tempfile
 import threading
 import time
 
 import cv2
 import numpy as np
 import pandas as pd
-
-try:                                                    # live camera in the browser (pip install streamlit-webrtc)
-    import av
-    from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
-    HAVE_WEBRTC = True
-except Exception:
-    HAVE_WEBRTC = False
-    VideoProcessorBase = object
+import streamlit.components.v1 as components
 from sqlalchemy import (Column, DateTime, Float, ForeignKey, Integer, LargeBinary, MetaData, String, Table, case,
                         create_engine, delete, event, func, insert, select, text, update)
 
@@ -766,7 +760,7 @@ def show(placeholder, canvas, width=560):
 def new_scan():
     return {"stage": "center", "samples": [], "center_n": 0, "pitches": [], "base_pitch": None,
             "filled": [False] * SECTORS, "hit": [False] * SECTORS, "hold": 0, "last_cap": 0.0,
-            "last_s": None, "yaw": 0.0, "pitch": 0.0, "photo": None}
+            "last_s": None, "yaw": 0.0, "pitch": 0.0, "photo": None, "seeded": False}
 
 
 def new_be():
@@ -781,14 +775,22 @@ def new_br():
 
 
 def new_bra():
-    """State of the automatic recognition (live camera in the browser)."""
+    """State of the automatic recognition (camera in the browser)."""
     return {"active": False, "result": None}
+
+
+def new_ws():
+    """State of the automatic enrollment (camera in the browser)."""
+    return {"S": new_scan(), "seq": -1, "hint": "", "stage": "center", "ring": [0.0] * SECTORS, "target": -1,
+            "u": 0.0, "v": 0.0, "face": False, "pct": 0, "done": False}
 
 
 ss = st.session_state
 ss.setdefault("wkey", 0)
 ss.setdefault("photo_mode", False)
 ss.setdefault("bra", new_bra())
+ss.setdefault("ws", new_ws())
+ss.setdefault("wr", None)
 ss.setdefault("be", new_be())
 ss.setdefault("br", new_br())
 ss.setdefault("reg_stage", "idle")       # idle | scanning | naming
@@ -803,7 +805,7 @@ PAGES = [("Home", "home"), ("Enroll", "face"), ("Recognize", "lock_open"), ("Peo
 def go(name):
     """Open a page. Also stops any camera that is running."""
     ss.page, ss.live, ss.reg_stage = name, False, "idle"
-    ss.be, ss.br, ss.bra = new_be(), new_br(), new_bra()
+    ss.be, ss.br, ss.bra, ss.ws, ss.wr = new_be(), new_br(), new_bra(), new_ws(), None
     ss.wkey += 1
 
 
@@ -1040,13 +1042,16 @@ def head_vector(S):
     return S["yaw"] / (0.16 / sens), (S["pitch"] - S["base_pitch"]) / (0.09 / sens)
 
 
-def enroll_step(S, res, now):
+def enroll_step(S, res, now, spill=1, hold_need=3):
     """Update the scan from the newest camera analysis. Returns (hint, colour of the face brackets)."""
     if res is None:
         S["hold"] = 0
         return ("Position your face inside the circle" if S["stage"] == "center" else "Keep your face in the circle"), TAN
     box = res["box"]
-    S["yaw"], S["pitch"] = 0.5 * S["yaw"] + 0.5 * res["yaw"], 0.5 * S["pitch"] + 0.5 * res["pitch"]
+    if not S["seeded"]:                                  # start the smoothing at the real head position, not at zero
+        S["yaw"], S["pitch"], S["seeded"] = res["yaw"], res["pitch"], True
+    else:
+        S["yaw"], S["pitch"] = 0.5 * S["yaw"] + 0.5 * res["yaw"], 0.5 * S["pitch"] + 0.5 * res["pitch"]
     fh, fw = res["frame"].shape[:2]
     size_ok = (box[2] - box[0]) >= 0.20 * fw
     if S["stage"] == "center":
@@ -1055,7 +1060,7 @@ def enroll_step(S, res, now):
         hint = ("Move a little closer" if not size_ok else "Center your face in the circle" if not centered
                 else "Look straight at the camera" if abs(S["yaw"]) >= 0.12 else "Perfect, hold still")
         S["hold"] = S["hold"] + 1 if ok else 0
-        if ok and S["hold"] >= 3 and now - S["last_cap"] > 0.4:
+        if ok and S["hold"] >= hold_need and now - S["last_cap"] > 0.4:
             S["samples"].append(("front", res["emb"]))
             if S["photo"] is None:
                 S["photo"] = portrait_jpeg(res["frame"], box)
@@ -1073,7 +1078,7 @@ def enroll_step(S, res, now):
         if not S["hit"][cur] and now - S["last_cap"] > 0.2:
             S["samples"].append(("orbit", res["emb"]))
             S["hit"][cur], S["last_cap"], S["last_s"] = True, now, cur
-            for d in (-1, 0, 1):
+            for d in range(-spill, spill + 1):
                 S["filled"][(cur + d) % SECTORS] = True
     return ("Move a little closer" if not size_ok else ""), col
 
@@ -1427,8 +1432,7 @@ def be_cancel():
 
 def page_register_browser():
     B, n = ss.be, len(BROWSER_POSES)
-    if HAVE_WEBRTC:
-        st.button("Back to the automatic camera", on_click=set_photo_mode, args=(False,))
+    st.button("Back to the automatic camera", on_click=set_photo_mode, args=(False,))
     left, right = st.columns([1.1, 1], gap="large")
     video = left.empty()
 
@@ -1517,8 +1521,7 @@ def br_retake():
 
 def page_recognize_browser(ids, names, vecs):
     B = ss.br
-    if HAVE_WEBRTC:
-        st.button("Back to the automatic camera", on_click=set_photo_mode, args=(False,))
+    st.button("Back to the automatic camera", on_click=set_photo_mode, args=(False,))
     left, right = st.columns([1.1, 1], gap="large")
     video = left.empty()
 
@@ -1577,61 +1580,295 @@ def page_recognize_browser(ids, names, vecs):
         st.rerun()
 
 
-# ======================================================= AUTOMATIC CAMERA (live video from the visitor's own browser)
-@st.cache_data(ttl=3600, show_spinner=False)
-def _metered_servers(domain, key):
-    import requests
-    r = requests.get(f"https://{domain}/api/v1/turn/credentials", params={"apiKey": key}, timeout=6)
-    r.raise_for_status()
-    return r.json()
+# ======================================================= AUTOMATIC CAMERA (a small page that runs in the visitor's browser)
+# The browser opens the camera, draws the ring and the instructions itself (so the animation is always smooth) and sends
+# one picture at a time to this server. The server finds the face, decides what to do next and answers. No video
+# connection is needed, so it works on phones and strict networks.
+_CAM_HTML = r"""<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;padding:0;background:transparent;overflow:hidden;}
+#wrap{width:100%;position:relative;}
+canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F3;}
+#vid{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;}
+</style></head>
+<body>
+<div id="wrap"><canvas id="c" width="640" height="720"></canvas><video id="vid" autoplay playsinline muted></video></div>
+<script>
+(function () {
+  var S = 640, CH = 720, CX = 320, CY = 316, R = 226, NT = 72, NS = 24;
+  var IVORY = "#FBF8F3", COCOA = "#5A4336";
+  var SAND = [226, 213, 198], TAN = [212, 168, 140], TERRA = [181, 119, 90], SAGE = [124, 154, 130],
+      ROSE = [180, 101, 94], GOLD = [201, 164, 92];
+
+  var canvas = document.getElementById("c"), ctx = canvas.getContext("2d");
+  var vid = document.getElementById("vid"), wrap = document.getElementById("wrap");
+  var tmp = document.createElement("canvas"), tctx = tmp.getContext("2d");
+
+  // ---- talking to Streamlit (the standard component messages)
+  function post(type, extra) {
+    var m = { isStreamlitMessage: true, type: type };
+    for (var k in (extra || {})) m[k] = extra[k];
+    window.parent.postMessage(m, "*");
+  }
+  function setValue(v) { post("streamlit:setComponentValue", { value: v, dataType: "json" }); }
+  function setHeight() {
+    var w = document.documentElement.clientWidth || S;
+    post("streamlit:setFrameHeight", { height: Math.ceil(w * CH / S) + 2 });
+  }
+
+  // ---- what the server tells us to show
+  var A = { mode: "enroll", hint: "", stage: "center", ring: [], target: -1, u: 0, v: 0, face: false,
+            done: false, ack: -1, state: "idle", name: "", arrow: "" };
+  var fill = []; for (var i = 0; i < NS; i++) fill.push(0);
+  var mu = 0, mv = 0;
+  var camReady = false, camError = "", seq = -1, awaiting = false, lastSend = 0, sentAt = 0;
+
+  function onRender(args) {
+    for (var k in args) A[k] = args[k];
+    if (A.ack >= seq) awaiting = false;
+    setHeight();
+  }
+  window.addEventListener("message", function (ev) {
+    var d = ev.data;
+    if (d && d.type === "streamlit:render") onRender(d.args || {});
+  });
+  window.addEventListener("resize", setHeight);
+
+  // ---- camera
+  function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      camError = "unavailable"; setValue({ error: "unavailable", seq: -2 }); return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
+      .then(function (stream) {
+        vid.srcObject = stream;
+        var p = vid.play(); if (p && p.catch) p.catch(function () {});
+        camReady = true;
+      })
+      .catch(function (e) {
+        camError = (e && e.name) ? e.name : "error";
+        setValue({ error: camError, seq: -2 });
+      });
+  }
+
+  // ---- helpers for drawing
+  function mix(a, b, t) {
+    t = Math.max(0, Math.min(1, t));
+    return [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)];
+  }
+  function rgb(c, a) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + (a === undefined ? 1 : a) + ")"; }
+
+  function drawDisc(wash, washAlpha) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2); ctx.clip();
+    if (camReady && vid.videoWidth) {
+      var vw = vid.videoWidth, vh = vid.videoHeight, s = Math.min(vw, vh) * 0.92;
+      ctx.save(); ctx.translate(CX + R, CY - R); ctx.scale(-1, 1);          // mirrored, like a selfie
+      try { ctx.drawImage(vid, (vw - s) / 2, (vh - s) / 2, s, s, 0, 0, 2 * R, 2 * R); } catch (e) {}
+      ctx.restore();
+      ctx.fillStyle = "rgba(255,236,220,0.06)"; ctx.fillRect(CX - R, CY - R, 2 * R, 2 * R);
+    } else {
+      var g = ctx.createRadialGradient(CX, CY, 10, CX, CY, R);
+      g.addColorStop(0, "#F4EDE3"); g.addColorStop(1, "#E2D5C6");
+      ctx.fillStyle = g; ctx.fillRect(CX - R, CY - R, 2 * R, 2 * R);
+      ctx.strokeStyle = rgb(TAN); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(CX, CY - 20, 88, 112, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (wash) { ctx.fillStyle = rgb(wash, washAlpha); ctx.fillRect(CX - R, CY - R, 2 * R, 2 * R); }
+    ctx.restore();
+  }
+
+  function drawRing(t, mode, success, emptyColor, tone) {
+    var r0 = R + 14;
+    ctx.lineCap = "round";
+    for (var k = 0; k < NT; k++) {
+      var ang = -Math.PI / 2 + 2 * Math.PI * k / NT, c = Math.cos(ang), s = Math.sin(ang);
+      var f = fill[Math.floor(k * NS / NT)] || 0;
+      var col = emptyColor, len = 12, th = 3;
+      if (mode === "wave" && f < 1) {
+        var gl = (Math.sin(t * 3.2 - k * 0.28) + 1) / 2;
+        col = mix(emptyColor, tone || TERRA, Math.pow(gl, 2) * 0.9);
+        len = 12 + Math.round(9 * Math.pow(gl, 2));
+      }
+      if (f > 0) {
+        var on = success ? SAGE : mix(TAN, TERRA, k / NT);
+        col = mix(col, on, f); len = Math.round(len + (26 - len) * f); th = 3 + Math.round(2 * f);
+      }
+      ctx.strokeStyle = rgb(col); ctx.lineWidth = th;
+      ctx.beginPath(); ctx.moveTo(CX + r0 * c, CY + r0 * s); ctx.lineTo(CX + (r0 + len) * c, CY + (r0 + len) * s); ctx.stroke();
+    }
+  }
+
+  function drawTarget(t, sector) {
+    var a = -Math.PI / 2 + (sector + 0.5) * 2 * Math.PI / NS, rr = R + 38;
+    var x = CX + rr * Math.cos(a), y = CY + rr * Math.sin(a), pulse = (Math.sin(t * 5) + 1) / 2;
+    ctx.fillStyle = rgb(TERRA, 0.28); ctx.beginPath(); ctx.arc(x, y, 16 + 10 * pulse, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = rgb(TERRA); ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = IVORY; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function drawMarker(u, v) {
+    var m = Math.sqrt(u * u + v * v);
+    if (m < 0.12) return;
+    var a = Math.atan2(v, u), rr = (R - 34) * Math.min(1, m / 1.3);
+    var x = CX + rr * Math.cos(a), y = CY + rr * Math.sin(a);
+    ctx.fillStyle = "rgba(251,248,243,0.35)"; ctx.beginPath(); ctx.arc(x, y, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = IVORY; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = rgb(TERRA); ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function drawScanArc(t) {
+    var st = (t * 120 % 360) * Math.PI / 180;
+    ctx.strokeStyle = rgb(TERRA, 0.55); ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(CX, CY, R - 4, st, st + 70 * Math.PI / 180); ctx.stroke();
+  }
+
+  function drawCheck() {
+    var cx = CX, cy = CY + R - 30;
+    ctx.fillStyle = IVORY; ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = rgb(SAGE); ctx.beginPath(); ctx.arc(cx, cy, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(cx - 13, cy + 1); ctx.lineTo(cx - 3, cy + 11); ctx.lineTo(cx + 15, cy - 10); ctx.stroke();
+  }
+
+  function drawChevrons(t, dir) {
+    var dx = dir === "left" ? -1 : 1, cx = CX + dx * (R + 56), phase = (t * 1.5) % 1;
+    for (var k = 0; k < 3; k++) {
+      var off = (k + phase) * 20 - 20, x = cx + dx * off;
+      var fade = Math.max(0.2, 1 - Math.abs((k + phase) / 3 - 0.5) * 1.4);
+      ctx.strokeStyle = rgb(mix([251, 248, 243], GOLD, fade)); ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(x - dx * 10, CY - 22); ctx.lineTo(x + dx * 10, CY); ctx.lineTo(x - dx * 10, CY + 22); ctx.stroke();
+    }
+  }
+
+  function drawHint(text) {
+    if (!text) return;
+    var size = 30;
+    ctx.textAlign = "center"; ctx.fillStyle = COCOA;
+    do { ctx.font = size + "px Georgia, 'Times New Roman', serif"; size -= 2; }
+    while (ctx.measureText(text).width > S - 40 && size > 16);
+    ctx.fillText(text, CX, CY + R + 84);
+  }
+
+  // ---- one picture of the animation
+  var prevT = 0;
+  function draw(t) {
+    var dt = Math.min(0.1, t - prevT); prevT = t;
+    ctx.fillStyle = IVORY; ctx.fillRect(0, 0, S, CH);
+
+    var enroll = A.mode === "enroll", st = A.state, hint = A.hint || "";
+    var success = false, wave = null, tone = TERRA, empty = SAND, wash = null;
+    for (var i = 0; i < NS; i++) {
+      var target = 0;
+      if (enroll) target = (A.ring && A.ring[i]) ? A.ring[i] : 0;
+      if (A.done && (enroll || st === "granted")) target = 1;
+      fill[i] += (target - fill[i]) * Math.min(1, dt * 8);
+    }
+    if (enroll) {
+      if (A.done) { success = true; hint = "Scan complete"; }
+      else if (A.stage === "center") wave = "wave";
+    } else {
+      if (st === "granted") { success = true; wash = SAGE; }
+      else if (st === "unknown") empty = [214, 160, 154];
+      else if (st === "liveness") { wave = "wave"; tone = GOLD; }
+      else wave = "wave";
+    }
+    if (!camReady && !camError) hint = "Tap Allow when your browser asks for the camera";
+    if (camError) hint = "The camera is blocked. Allow it in your browser, or use photo mode";
+
+    drawDisc(wash, 0.10);
+    drawRing(t, wave, success, empty, tone);
+    if (enroll && !A.done && A.stage === "orbit" && A.target >= 0) drawTarget(t, A.target);
+    if (enroll && !A.done && A.stage === "orbit" && A.face) {
+      mu += (A.u - mu) * Math.min(1, dt * 10); mv += (A.v - mv) * Math.min(1, dt * 10);
+      drawMarker(mu, mv);
+    }
+    if (!enroll && (st === "checking" || st === "idle")) drawScanArc(t);
+    if (!enroll && st === "liveness" && A.arrow) drawChevrons(t, A.arrow);
+    if (success) drawCheck();
+    drawHint(hint);
+  }
+
+  // ---- send a picture to the server, one at a time
+  function maybeSend(nowMs) {
+    if (!camReady || A.done || !vid.videoWidth) return;
+    if (awaiting && nowMs - sentAt > 12000) awaiting = false;              // the server never answered: try again
+    if (awaiting || nowMs - lastSend < 250) return;
+    var w = 480, h = Math.round(w * vid.videoHeight / vid.videoWidth);
+    tmp.width = w; tmp.height = h;
+    try { tctx.drawImage(vid, 0, 0, w, h); } catch (e) { return; }
+    seq += 1; awaiting = true; lastSend = nowMs; sentAt = nowMs;
+    setValue({ seq: seq, img: tmp.toDataURL("image/jpeg", 0.72), w: w, h: h });
+  }
+
+  function loop(ms) {
+    window.requestAnimationFrame(loop);
+    try { draw(ms / 1000); maybeSend(ms); } catch (e) { /* keep running */ }
+  }
+
+  post("streamlit:componentReady", { apiVersion: 1 });
+  setHeight();
+  startCamera();
+  window.requestAnimationFrame(loop);
+})();
+</script></body></html>
+"""
+_CAM_DIR = os.path.join(tempfile.gettempdir(), "visage_cam_component")
 
 
-def rtc_config():
-    """How the visitor's browser and the server find each other.
-    STUN is free and works on many home networks. Phones and strict networks usually need a TURN relay. Give one of:
-      METERED_DOMAIN + METERED_API_KEY               (free account at metered.ca, the app fetches the servers itself)
-      TURN_URL (comma separated) + TURN_USERNAME + TURN_CREDENTIAL     (any TURN provider)
-    Optional: FORCE_RELAY = "1" sends all video through the relay (most reliable on strict networks)."""
-    servers = [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"]}]
-    domain, key = get_secret("METERED_DOMAIN"), get_secret("METERED_API_KEY")
-    if domain and key:
-        try:
-            servers += _metered_servers(str(domain).strip(), str(key).strip())
-        except Exception:
-            pass
-    turn = get_secret("TURN_URL")
-    if turn:
-        servers.append({"urls": [u.strip() for u in str(turn).split(",") if u.strip()],
-                        "username": str(get_secret("TURN_USERNAME", "")), "credential": str(get_secret("TURN_CREDENTIAL", ""))})
-    cfg = {"iceServers": servers}
-    if str(get_secret("FORCE_RELAY", "")).lower() in ("1", "true", "yes"):
-        cfg["iceTransportPolicy"] = "relay"
-    return cfg
+def _declare_camera():
+    os.makedirs(_CAM_DIR, exist_ok=True)
+    path = os.path.join(_CAM_DIR, "index.html")
+    try:
+        same = open(path, encoding="utf-8").read() == _CAM_HTML
+    except OSError:
+        same = False
+    if not same:
+        tmp_path = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(_CAM_HTML)
+        os.replace(tmp_path, path)
+    return components.declare_component("visage_cam", path=_CAM_DIR)
+
+
+try:
+    cam_widget = _declare_camera()
+except Exception:                                          # if the camera page cannot be set up, photo mode still works
+    cam_widget = None
 
 
 def web_auto():
-    """Automatic live camera whenever the streaming package is installed and the visitor has not asked for photo mode."""
-    return HAVE_WEBRTC and not ss.get("photo_mode")
+    """The automatic camera is used unless the visitor switched to photo mode (or it could not be set up)."""
+    return cam_widget is not None and not ss.get("photo_mode")
 
 
 def set_photo_mode(on):
     ss.photo_mode = on
-    ss.be, ss.br, ss.bra = new_be(), new_br(), new_bra()
+    ss.be, ss.br, ss.bra, ss.ws, ss.wr = new_be(), new_br(), new_bra(), new_ws(), None
     ss.wkey += 1
 
 
 def restart_stream():
-    ss.be, ss.bra = new_be(), new_bra()
+    ss.be, ss.bra, ss.ws, ss.wr = new_be(), new_bra(), new_ws(), None
     ss.wkey += 1
 
 
 def start_scan_web():
     ss.bra["active"] = True
+    ss.wr = None
+
+
+def decode_frame(data_url):
+    """Picture sent by the browser -> RGB array, mirrored like a selfie."""
+    raw = base64.b64decode(data_url.split(",", 1)[1])
+    bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    return None if bgr is None else cv2.cvtColor(cv2.flip(bgr, 1), cv2.COLOR_BGR2RGB)
 
 
 def analyse_frame(engine, frame):
-    """Find the face in one video picture and compute its embedding. None if there is no usable face."""
-    det = engine["detector"].detect(frame, max_side=320)
+    """Find the face in one picture and compute its embedding. None if there is no usable face."""
+    det = engine["detector"].detect(frame, max_side=480)
     if det is None:
         return None
     box, pts, _ = det
@@ -1642,214 +1879,25 @@ def analyse_frame(engine, frame):
     return {"box": box, "yaw": yaw, "pitch": pitch, "emb": embed_one(engine, crop), "frame": frame}
 
 
-class WebScan(VideoProcessorBase):
-    """Lives inside one visitor's live video connection. It draws the Face-ID ring on every picture and runs the whole
-    scan by itself: no button to press, photos are taken automatically at the right moment."""
-
-    def __init__(self, mode, engine, cfg=None, gallery=None):
-        self.mode, self.eng, self.cfg, self.gallery = mode, engine, cfg or {}, gallery
-        self.lock, self._stop = threading.Lock(), threading.Event()
-        self.frame, self.fid, self.res, self.rid, self.last_rid = None, 0, None, 0, -1
-        self.error, self.done, self.result, self.canvas = None, False, None, None
-        self.t0 = self.prev = self.started = time.time()
-        self.hint, self.pct, self.stage = "Position your face inside the circle", 0, "center"
-        self.S, self.anim = new_scan(), [0.0] * SECTORS
-        self.sm = {"u": 0.0, "v": 0.0, "box": None, "target": None}
-        self.box_col = TAN
-        self.recent, self.challenge, self.unknown_n = [], None, 0
-        self.cur = {"state": "idle", "name": "", "arrow": None, "closest": ""}
-        threading.Thread(target=self._analyse, daemon=True).start()
-
-    def on_ended(self):
-        self._stop.set()
-
-    # ---- the AI runs on its own thread so the video never waits for it
-    def _analyse(self):
-        seen = -1
-        try:
-            while not self._stop.is_set():
-                with self.lock:
-                    f, fid = self.frame, self.fid
-                if f is None or fid == seen:
-                    time.sleep(0.01)
-                    continue
-                seen = fid
-                res = analyse_frame(self.eng, f)
-                with self.lock:
-                    self.res, self.rid = res, self.rid + 1
-        except Exception as e:
-            self.error = repr(e)
-
-    def recv(self, frame):
-        img = cv2.flip(frame.to_ndarray(format="rgb24"), 1)                 # mirrored, like a selfie
-        h, w = img.shape[:2]
-        if max(h, w) > 640:
-            k = 640 / max(h, w)
-            img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
-        now = time.time()
-        dt_, self.prev = min(0.1, now - self.prev), now
-        with self.lock:
-            self.frame, self.fid = img, self.fid + 1
-            res, rid = self.res, self.rid
-        try:
-            if rid != self.last_rid:
-                self.last_rid = rid
-                self._on_result(res, now)
-            canvas = self._draw(img, now, dt_)
-        except Exception as e:
-            self.error = repr(e)
-            canvas = camera_canvas(img)
-        out = cv2.resize(canvas, (480, 540), interpolation=cv2.INTER_AREA)
-        self.canvas = out
-        return av.VideoFrame.from_ndarray(out, format="rgb24")
-
-    # ---- what a new face analysis means
-    def _on_result(self, res, now):
-        if self.done:
-            return
-        self.sm["target"] = res["box"] if res is not None else None
-        if self.mode == "enroll":
-            self.hint, self.box_col = enroll_step(self.S, res, now)
-            self.stage = self.S["stage"]
-            if sum(self.S["filled"]) >= 22 and sum(self.S["hit"]) >= 8:
-                self.done = True
-            return
-        self._decide(res, now)
-
-    def _finish(self, result):
-        self.result, self.done = result, True
-
-    def _decide(self, res, now):
-        ids, names, vecs = self.gallery
-        thr_, margin_, live_ = self.cfg["thr"], self.cfg["margin"], self.cfg["liveness"]
-        state, name, arrow, closest = "idle", "", None, ""
-        if res is not None:
-            uid, who, score, second = identify(res["emb"], ids, names, vecs)
-            closest = who
-            matched = score >= thr_ and (score - second) >= margin_
-            self.recent = (self.recent + [who if matched else None])[-5:]
-            state, ch = "checking", self.challenge
-            if ch:
-                state, name, arrow = "liveness", ch["name"], ch["dir"]
-                if (res["yaw"] < -LIVE_YAW) if ch["dir"] == "left" else (res["yaw"] > LIVE_YAW):
-                    self._finish({"state": "granted", "uid": ch["uid"], "name": ch["name"], "score": ch["score"]})
-                elif now - ch["t"] > 8:
-                    self._finish({"state": "failed", "uid": ch["uid"], "name": ch["name"], "score": ch["score"]})
-            elif matched and self.recent.count(who) >= 3:
-                self.unknown_n = 0
-                if live_:
-                    self.challenge = {"name": who, "uid": uid, "score": score, "t": now, "dir": random.choice(["left", "right"])}
-                else:
-                    self._finish({"state": "granted", "uid": uid, "name": who, "score": score})
-            elif matched:
-                self.unknown_n = 0
-            else:
-                self.unknown_n += 1
-                if self.unknown_n >= 4:
-                    state = "unknown"
-                if self.unknown_n >= 14:
-                    self._finish({"state": "unknown", "uid": None, "name": "", "score": score, "closest": who})
-            self.cur_score = score
-        else:
-            self.recent, self.unknown_n = [], 0
-            if self.challenge and now - self.challenge["t"] > 8:
-                self._finish({"state": "failed", "uid": self.challenge["uid"], "name": self.challenge["name"],
-                              "score": self.challenge["score"]})
-        if not self.done and now - self.started > 45:
-            self._finish({"state": "timeout"})
-        self.cur = {"state": state, "name": name, "arrow": arrow, "closest": closest}
-
-    # ---- the picture the visitor sees
-    def _smooth_box(self, dt_):
-        tb = self.sm["target"]
-        if tb is None:
-            self.sm["box"] = None
-        else:
-            tb = np.array(tb, float)
-            self.sm["box"] = tb if self.sm["box"] is None else self.sm["box"] + (tb - self.sm["box"]) * min(1.0, dt_ * 12)
-
-    def _draw(self, img, now, dt_):
-        fh, fw = img.shape[:2]
-        t = now - self.t0
-        self._smooth_box(dt_)
-        box = self.sm["box"]
-        canvas = camera_canvas(img)
-        if self.mode == "enroll":
-            S = self.S
-            for k in range(SECTORS):
-                self.anim[k] += ((1.0 if S["filled"][k] else 0.0) - self.anim[k]) * min(1.0, dt_ * 8)
-            u, v = head_vector(S) if (S["stage"] == "orbit" and box is not None) else (0.0, 0.0)
-            self.sm["u"] += (u - self.sm["u"]) * min(1.0, dt_ * 10)
-            self.sm["v"] += (v - self.sm["v"]) * min(1.0, dt_ * 10)
-            shown, target = self.hint, None
-            if S["stage"] == "orbit":
-                start = (S["last_s"] if S["last_s"] is not None else -1) + 1
-                target = next(((start + i) % SECTORS for i in range(SECTORS) if not S["filled"][(start + i) % SECTORS]), None)
-                if not shown:
-                    shown = ("Slowly move your head " + direction_words(target)) if target is not None else "Keep going, nearly there"
-            if self.done:
-                draw_ring(canvas, [1.0] * SECTORS, success=True)
-                draw_check(canvas)
-                shown = "Scan complete"
-            elif S["stage"] == "center":
-                draw_ring(canvas, None, t, wave=True)
-            else:
-                draw_ring(canvas, self.anim, t)
-                if target is not None:
-                    draw_target(canvas, target, t)
-            if box is not None and not self.done:
-                draw_brackets(canvas, box_to_canvas(box, fw, fh), self.box_col)
-                if S["stage"] == "orbit":
-                    draw_head_marker(canvas, self.sm["u"], self.sm["v"])
-            draw_hint(canvas, shown)
-            self.hint = shown if not self.done else self.hint
-            self.stage = S["stage"]
-            self.pct = 100 if self.done else (int(10 * S["center_n"] / 2 + 90 * sum(S["filled"]) / SECTORS)
-                                              if S["stage"] == "orbit" else int(10 * S["center_n"] / 2))
-            return canvas
-        # recognition
-        cur = self.cur
-        state, name, arrow = cur["state"], cur["name"], cur["arrow"]
-        if self.done and self.result:
-            r = self.result
-            state, name = {"granted": ("granted", r["name"]), "unknown": ("unknown", ""), "failed": ("unknown", ""),
-                           "timeout": ("idle", "")}[r["state"]]
-        if state == "granted":
-            canvas = camera_canvas(img, wash=SAGE, wash_alpha=0.10)
-            draw_ring(canvas, [1.0] * SECTORS, success=True)
-            draw_check(canvas)
-            col, hint = SAGE, f"Welcome, {name}"
-        elif state == "unknown":
-            draw_ring(canvas, None, color_empty=(214, 160, 154))
-            col, hint = ROSE, "Not recognised"
-        elif state == "liveness":
-            draw_ring(canvas, None, t, wave=True, tone=GOLD)
-            draw_chevrons(canvas, arrow, t)
-            col, hint = GOLD, f"{name}, turn your head {arrow}"
-        else:
-            draw_ring(canvas, None, t, wave=True)
-            draw_scan_arc(canvas, t)
-            col, hint = TAN, ("Looking for you..." if box is not None else "Show your face to the camera")
-        if box is not None and not self.done:
-            draw_brackets(canvas, box_to_canvas(box, fw, fh), col)
-        draw_hint(canvas, hint)
-        self.hint = hint
-        return canvas
-
-
-def start_stream(key, factory):
-    return webrtc_streamer(
-        key=key, mode=WebRtcMode.SENDRECV, rtc_configuration=rtc_config(), video_processor_factory=factory,
-        media_stream_constraints={"video": {"facingMode": "user", "width": {"ideal": 640}, "height": {"ideal": 480},
-                                            "frameRate": {"ideal": 24}}, "audio": False},
-        async_processing=True, desired_playing_state=True,
-        video_html_attrs={"style": {"width": "100%", "borderRadius": "24px"}, "controls": False, "autoPlay": True,
-                          "playsInline": True, "muted": True},
-        translations={"start": "Start camera", "stop": "Stop camera", "select_device": "Choose camera",
-                      "media_api_not_available": "This browser cannot use the camera here. Try Chrome or Safari.",
-                      "device_ask_permission": "Tap Allow when your browser asks to use the camera.",
-                      "device_not_available": "No camera was found on this device.",
-                      "device_access_denied": "Camera access is blocked. Allow the camera in your browser settings, then reload."})
+def web_enroll_step(ws, arr):
+    """One new picture during enrollment: update the scan and what the browser should show next."""
+    S = ws["S"]
+    res = analyse_frame(eng, arr)
+    hint, _ = enroll_step(S, res, time.time(), spill=2, hold_need=2)
+    target, shown = -1, hint
+    if S["stage"] == "orbit":
+        start = (S["last_s"] if S["last_s"] is not None else -1) + 1
+        t = next(((start + i) % SECTORS for i in range(SECTORS) if not S["filled"][(start + i) % SECTORS]), None)
+        target = -1 if t is None else t
+        if not shown:
+            shown = ("Slowly move your head " + direction_words(t)) if t is not None else "Keep going, nearly there"
+    u, v = head_vector(S) if (S["stage"] == "orbit" and res is not None) else (0.0, 0.0)
+    pct = (int(10 * S["center_n"] / 2 + 90 * sum(S["filled"]) / SECTORS) if S["stage"] == "orbit"
+           else int(10 * S["center_n"] / 2))
+    ws.update(hint=shown, stage=S["stage"], ring=[1.0 if f else 0.0 for f in S["filled"]], target=target,
+              u=float(u), v=float(v), face=res is not None, pct=min(pct, 99))
+    if sum(S["filled"]) >= 20 and sum(S["hit"]) >= 6:
+        ws["done"], ws["pct"] = True, 100
 
 
 def page_register_auto():
@@ -1878,38 +1926,44 @@ def page_register_auto():
                 else:
                     ss.be = new_be()
                     ss.be.update(active=True, name=name)
+                    ss.ws = new_ws()
                     st.rerun()
-            st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+            st.button("Camera not working? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
         return
 
+    ws = ss.ws
     with left:
-        ctx = start_stream(f"enroll_cam_{ss.wkey}", lambda: WebScan("enroll", eng))
+        val = cam_widget(mode="enroll", hint=ws["hint"], stage=ws["stage"], ring=ws["ring"], target=ws["target"],
+                         u=ws["u"], v=ws["v"], face=ws["face"], done=ws["done"], ack=ws["seq"],
+                         key=f"vcam_enroll_{ss.wkey}", default=None)
+    if val and val.get("error"):                                  # the browser could not open the camera
+        with right:
+            note(kind="error", text="The camera could not be opened. Allow the camera for this site in your browser "
+                                    "settings and reload, or use photo mode.")
+            st.button("Use photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
+            st.button("Cancel", on_click=restart_stream, width="stretch")
+        return
+    if val and val.get("seq", -1) >= 0 and val["seq"] != ws["seq"] and not ws["done"]:     # a new picture arrived
+        ws["seq"] = val["seq"]
+        arr = decode_frame(val["img"])
+        if arr is not None:
+            web_enroll_step(ws, arr)
+        st.rerun()
+
     with right:
-        panel_ph = st.empty()
+        if ws["seq"] < 0:
+            st.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. Your own "
+                                   "picture appears in the circle within a few seconds.", None, 0), unsafe_allow_html=True)
+        else:
+            st.markdown(panel_html("Scan complete" if ws["done"] else ("Center your face" if ws["stage"] == "center"
+                                                                      else "Move your head slowly"),
+                                   "Saving your details..." if ws["done"] else ws["hint"], ws["pct"],
+                                   2 if ws["done"] else (0 if ws["stage"] == "center" else 1)), unsafe_allow_html=True)
         st.button("Cancel", on_click=restart_stream, width="stretch")
-        st.button("No picture? Switch to photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
-    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. Your own "
-                                 "picture appears here within a few seconds. If it does not, tap Photo mode below.",
-                                 None, 0), unsafe_allow_html=True)
-    last = None
-    while ctx.state.playing:
-        p = ctx.video_processor
-        if p is not None:
-            if p.error:
-                panel_ph.markdown(note_html("The live camera had a problem. Please use photo mode.", "error"),
-                                  unsafe_allow_html=True)
-                break
-            if p.done:
-                break
-            ui = (p.stage, p.pct, p.hint)
-            if ui != last:
-                panel_ph.markdown(panel_html("Center your face" if p.stage == "center" else "Move your head slowly",
-                                             p.hint, p.pct, 0 if p.stage == "center" else 1), unsafe_allow_html=True)
-                last = ui
-        time.sleep(0.25)
-    p = ctx.video_processor
-    if p is not None and p.done:                                  # all angles seen: store the person
-        S = p.S
+        st.button("Camera not working? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+
+    if ws["done"]:                                                # all angles seen: store the person
+        S = ws["S"]
         if len(S["samples"]) < 3:
             note(kind="error", text="We need at least 3 good photos. Please start again.")
             st.button("Start again", on_click=restart_stream)
@@ -1922,8 +1976,70 @@ def page_register_auto():
                 look_alike = f" Note: this face looks a lot like {other_names[int(np.argmax(sims.max(1)))]}."
         db_add_user(B["name"], S["samples"], S["photo"])
         ss.flash = f"{B['name']} is enrolled with {len(S['samples'])} photos.{look_alike}"
+        time.sleep(1.4)                                           # let the visitor see the finished ring
         restart_stream()
         st.rerun()
+
+
+class Recognizer:
+    """The decisions of the automatic recognition, picture by picture."""
+
+    def __init__(self, gallery, cfg):
+        self.gallery, self.cfg = gallery, cfg
+        self.recent, self.challenge, self.unknown_n = [], None, 0
+        self.started, self.done, self.result, self.seq = time.time(), False, None, -1
+        self.state, self.name, self.arrow, self.closest, self.score, self.face = "idle", "", "", "", None, False
+        self.last = None
+
+    def hint(self):
+        if self.state == "liveness":
+            return f"{self.name}, turn your head {self.arrow}"
+        if self.state == "unknown":
+            return "Not recognised"
+        return "Looking for you..." if self.face else "Show your face to the camera"
+
+    def _finish(self, result):
+        self.result, self.done = result, True
+
+    def update(self, res, now):
+        ids, names, vecs = self.gallery
+        thr_, margin_, live_ = self.cfg["thr"], self.cfg["margin"], self.cfg["liveness"]
+        self.face = res is not None
+        state, name, arrow, closest, score = "idle", "", "", "", None
+        if res is not None:
+            uid, who, score, second = identify(res["emb"], ids, names, vecs)
+            closest = who
+            matched = score >= thr_ and (score - second) >= margin_
+            self.recent = (self.recent + [who if matched else None])[-3:]
+            state, ch = "checking", self.challenge
+            if ch:
+                state, name, arrow = "liveness", ch["name"], ch["dir"]
+                if (res["yaw"] < -LIVE_YAW) if ch["dir"] == "left" else (res["yaw"] > LIVE_YAW):
+                    self._finish({"state": "granted", "uid": ch["uid"], "name": ch["name"], "score": ch["score"]})
+                elif now - ch["t"] > 12:
+                    self._finish({"state": "failed", "uid": ch["uid"], "name": ch["name"], "score": ch["score"]})
+            elif matched and self.recent.count(who) >= 2:
+                self.unknown_n = 0
+                if live_:
+                    self.challenge = {"name": who, "uid": uid, "score": score, "t": now, "dir": random.choice(["left", "right"])}
+                else:
+                    self._finish({"state": "granted", "uid": uid, "name": who, "score": score})
+            elif matched:
+                self.unknown_n = 0
+            else:
+                self.unknown_n += 1
+                if self.unknown_n >= 3:
+                    state = "unknown"
+                if self.unknown_n >= 6:
+                    self._finish({"state": "unknown", "uid": None, "name": "", "score": score, "closest": who})
+        else:
+            self.recent, self.unknown_n = [], 0
+            if self.challenge and now - self.challenge["t"] > 12:
+                self._finish({"state": "failed", "uid": self.challenge["uid"], "name": self.challenge["name"],
+                              "score": self.challenge["score"]})
+        if not self.done and now - self.started > 60:
+            self._finish({"state": "timeout"})
+        self.state, self.name, self.arrow, self.closest, self.score = state, name, arrow, closest, score
 
 
 def page_recognize_auto(ids, names, vecs):
@@ -1953,44 +2069,48 @@ def page_recognize_auto(ids, names, vecs):
                                    "Press the button, allow the camera, and look at the screen. "
                                    "If you are enrolled, your name appears in a few seconds.", None, 0), unsafe_allow_html=True)
             st.button("Start recognition", type="primary", on_click=start_scan_web, width="stretch")
-            st.button("Camera not starting? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
+            st.button("Camera not working? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
         return
-    cfg = {"thr": thr, "margin": margin, "liveness": liveness}
+
+    if ss.wr is None:
+        ss.wr = Recognizer((ids, names, vecs), {"thr": thr, "margin": margin, "liveness": liveness})
+    wr = ss.wr
     with left:
-        ctx = start_stream(f"rec_cam_{ss.wkey}", lambda: WebScan("recognize", eng, cfg, (ids, names, vecs)))
-    with right:
-        panel_ph = st.empty()
-        st.button("Cancel", on_click=restart_stream, width="stretch")
-        st.button("No picture? Switch to photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
-    panel_ph.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. Your own "
-                                 "picture appears here within a few seconds. If it does not, tap Photo mode below.",
-                                 None, 0), unsafe_allow_html=True)
-    last = None
-    while ctx.state.playing:
-        p = ctx.video_processor
-        if p is not None:
-            if p.error:
-                panel_ph.markdown(note_html("The live camera had a problem. Please use photo mode.", "error"),
-                                  unsafe_allow_html=True)
-                break
-            if p.done:
-                break
-            if p.hint != last:
-                panel_ph.markdown(panel_html("Recognising", p.hint, None, 0), unsafe_allow_html=True)
-                last = p.hint
-        time.sleep(0.25)
-    p = ctx.video_processor
-    if p is not None and p.done:
-        r = dict(p.result)
-        r["canvas"] = p.canvas
-        if r["state"] == "granted":
-            db_add_log(r["uid"], r["name"], r["score"], "granted")
-        elif r["state"] == "failed":
-            db_add_log(r["uid"], r["name"], r["score"], "liveness_failed")
-        elif r["state"] == "unknown":
-            db_add_log(None, "Unknown", r["score"], "unknown")
-        R["result"] = r
+        val = cam_widget(mode="recognize", state=wr.state, name=wr.name, arrow=wr.arrow, hint=wr.hint(), face=wr.face,
+                         done=False, ack=wr.seq, key=f"vcam_rec_{ss.wkey}", default=None)
+    if val and val.get("error"):
+        with right:
+            note(kind="error", text="The camera could not be opened. Allow the camera for this site in your browser "
+                                    "settings and reload, or use photo mode.")
+            st.button("Use photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
+            st.button("Cancel", on_click=restart_stream, width="stretch")
+        return
+    if val and val.get("seq", -1) >= 0 and val["seq"] != wr.seq:                            # a new picture arrived
+        wr.seq = val["seq"]
+        arr = decode_frame(val["img"])
+        if arr is not None:
+            wr.last = arr
+            wr.update(analyse_frame(eng, arr), time.time())
+            if wr.done:
+                r = dict(wr.result)
+                state = "granted" if r["state"] == "granted" else "unknown"
+                hint = f"Welcome, {r['name']}" if state == "granted" else "Not recognised"
+                r["canvas"] = photo_canvas(arr, None, state, hint)
+                if r["state"] == "granted":
+                    db_add_log(r["uid"], r["name"], r["score"], "granted")
+                elif r["state"] == "failed":
+                    db_add_log(r["uid"], r["name"], r["score"], "liveness_failed")
+                elif r["state"] == "unknown":
+                    db_add_log(None, "Unknown", r["score"], "unknown")
+                R["result"], ss.wr = r, None
         st.rerun()
+
+    with right:
+        st.markdown(panel_html("Starting the camera" if wr.seq < 0 else "Recognising",
+                               "Tap Allow when your browser asks to use the camera. Your own picture appears in the circle "
+                               "within a few seconds." if wr.seq < 0 else wr.hint(), None, 0), unsafe_allow_html=True)
+        st.button("Cancel", on_click=restart_stream, width="stretch")
+        st.button("Camera not working? Use photo mode", on_click=set_photo_mode, args=(True,), width="stretch")
 
 
 # ==================================================================== PEOPLE

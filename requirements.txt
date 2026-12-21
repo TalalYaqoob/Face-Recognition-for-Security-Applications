@@ -9,4 +9,3 @@ opencv-python-headless==4.10.0.84
 facenet-pytorch==2.6.0
 sqlalchemy>=2.0
 psycopg2-binary
-streamlit-webrtc
