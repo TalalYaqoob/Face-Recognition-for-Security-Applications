@@ -5,7 +5,7 @@ Online (Streamlit Cloud): the camera of the visitor's own phone or laptop is use
 database given in the DATABASE_URL secret. It needs model.py, model_best.pt and config.json next to this file.
 
 Inside this file, in order:  1. start-up   2. drawing code (ring, animations)   3. database
-                             4. look and feel   5. the six pages   6. navigation
+                             4. look and feel   5. the five pages   6. navigation
 """
 import os
 import sys
@@ -15,8 +15,8 @@ from streamlit import runtime
 
 # ============================================================ 1. start-up
 # The colours of the page (this replaces the old .streamlit/config.toml file).
-THEME = {"base": "light", "primaryColor": "#B5775A", "backgroundColor": "#FBF8F3",
-         "secondaryBackgroundColor": "#F4EDE3", "textColor": "#2B211B"}
+THEME = {"base": "light", "primaryColor": "#3E6EE4", "backgroundColor": "#FFFFFF",
+         "secondaryBackgroundColor": "#EFF4FE", "textColor": "#121C36"}
 
 if not runtime.exists():          # started with "python app.py": open Streamlit with the light colours
     import subprocess
@@ -72,8 +72,8 @@ R = 226                      # radius of the round camera window
 N_TICKS = 72                 # ticks around the ring
 SECTORS = 24                 # head directions we track (15 degrees each)
 
-IVORY, CREAM, SAND = (251, 248, 243), (244, 237, 227), (226, 213, 198)
-SKIN, TAN, TERRA, COCOA = (233, 201, 179), (212, 168, 140), (181, 119, 90), (90, 67, 54)
+IVORY, CREAM, SAND = (255, 255, 255), (239, 244, 254), (214, 225, 248)
+SKIN, TAN, TERRA, COCOA = (233, 201, 179), (134, 166, 240), (62, 110, 228), (35, 54, 92)
 SAGE, ROSE, GOLD = (124, 154, 130), (180, 101, 94), (201, 164, 92)
 
 _DISC = None
@@ -287,12 +287,12 @@ def _face(canvas, ox, oy, head_k=0.45):
     hx, hy = int(CX + ox * head_k), int(CY - 8 + oy * head_k)
     fx, fy = int(CX + ox), int(CY - 8 + oy)
     cv2.ellipse(canvas, (hx, hy), (96, 124), 0, 0, 360, SKIN, -1, cv2.LINE_AA)
-    cv2.ellipse(canvas, (hx, hy), (96, 124), 0, 0, 360, TAN, 3, cv2.LINE_AA)
+    cv2.ellipse(canvas, (hx, hy), (96, 124), 0, 0, 360, (212, 168, 140), 3, cv2.LINE_AA)
     for sx in (-36, 36):
-        cv2.ellipse(canvas, (fx + sx, fy - 18), (11, 7), 0, 0, 360, COCOA, -1, cv2.LINE_AA)
-    cv2.line(canvas, (fx, fy - 6), (fx - 5, fy + 26), TAN, 3, cv2.LINE_AA)
-    cv2.line(canvas, (fx - 5, fy + 26), (fx + 7, fy + 28), TAN, 3, cv2.LINE_AA)
-    cv2.ellipse(canvas, (fx, fy + 58), (24, 10), 0, 10, 170, TERRA, 3, cv2.LINE_AA)
+        cv2.ellipse(canvas, (fx + sx, fy - 18), (11, 7), 0, 0, 360, (70, 52, 44), -1, cv2.LINE_AA)
+    cv2.line(canvas, (fx, fy - 6), (fx - 5, fy + 26), (212, 168, 140), 3, cv2.LINE_AA)
+    cv2.line(canvas, (fx - 5, fy + 26), (fx + 7, fy + 28), (212, 168, 140), 3, cv2.LINE_AA)
+    cv2.ellipse(canvas, (fx, fy + 58), (24, 10), 0, 10, 170, (181, 119, 90), 3, cv2.LINE_AA)
 
 
 def render_guide_gif(frames=54, size=320):
@@ -503,10 +503,10 @@ db_init()
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap');
-:root{--ivory:#FBF8F3;--cream:#F4EDE3;--sand:#E6D8C6;--skin:#E9C9B3;--tan:#D4A88C;--terra:#B5775A;
-      --cocoa:#5A4336;--ink:#2B211B;--sage:#7C9A82;--rose:#B4655E;--gold:#C9A45C;}
+:root{--ivory:#FFFFFF;--cream:#EFF4FE;--sand:#D6E1F8;--skin:#E9C9B3;--tan:#86A6F0;--terra:#3E6EE4;
+      --cocoa:#23365C;--ink:#121C36;--sage:#7C9A82;--rose:#B4655E;--gold:#C9A45C;}
 html, body, .stApp, [class*="css"]{font-family:'Manrope',sans-serif;color:var(--ink);}
-.stApp{background:radial-gradient(1100px 520px at 88% -8%,#F3E2D2 0%,transparent 62%),var(--ivory);}
+.stApp{background:radial-gradient(1100px 520px at 88% -8%,#E3ECFF 0%,transparent 62%),var(--ivory);}
 h1,h2,h3,h4,.serif{font-family:'Cormorant Garamond',serif !important;letter-spacing:.2px;color:var(--ink);}
 .block-container{padding-top:2rem;max-width:1180px;}
 [data-testid="stSidebar"]{background:var(--cream);border-right:1px solid var(--sand);}
@@ -515,30 +515,30 @@ header[data-testid="stHeader"]{background:transparent;}
 
 .stButton>button,.stDownloadButton>button,[data-testid^="stBaseButton"]{border-radius:999px !important;font-weight:600;
       letter-spacing:.2px;padding:.55rem 1.5rem;transition:all .2s ease;}
-[data-testid="stBaseButton-primary"]{background:linear-gradient(135deg,#C79275,#B5775A) !important;border:none !important;
-      color:#fff !important;box-shadow:0 10px 22px -10px rgba(181,119,90,.8);}
-[data-testid="stBaseButton-primary"]:hover{transform:translateY(-1px);box-shadow:0 14px 26px -10px rgba(181,119,90,.9);}
+[data-testid="stBaseButton-primary"]{background:linear-gradient(135deg,#5583EE,#3E6EE4) !important;border:none !important;
+      color:#fff !important;box-shadow:0 10px 22px -10px rgba(62,110,228,.8);}
+[data-testid="stBaseButton-primary"]:hover{transform:translateY(-1px);box-shadow:0 14px 26px -10px rgba(62,110,228,.9);}
 [data-testid="stBaseButton-secondary"]{background:#fff !important;border:1px solid var(--sand) !important;color:var(--cocoa) !important;}
 [data-testid="stTextInput"] input{border-radius:14px;border:1px solid var(--sand);background:#fff;}
 [data-testid="stVerticalBlockBorderWrapper"]{border-radius:22px;}
 
-.hero{padding:36px 42px;border-radius:28px;margin-bottom:24px;border:1px solid #EBD9C7;
-      background:linear-gradient(135deg,#F8ECE1 0%,#F2DFCF 55%,#EAD0BB 100%);}
+.hero{padding:6px 0 18px 0;margin-bottom:22px;border-bottom:1px solid #D6E1F8;}
+.hero .eyebrow{display:none;}
 .eyebrow{font-size:.72rem;letter-spacing:.3em;text-transform:uppercase;color:var(--terra);font-weight:700;}
 .hero h1{font-size:3.2rem;margin:.15rem 0 .35rem 0;line-height:1.04;}
 .hero p{color:var(--cocoa);margin:0;max-width:640px;font-size:1.02rem;line-height:1.6;}
 .tile{background:#fff;border:1px solid var(--sand);border-radius:22px;padding:20px 22px;}
 .tile .n{font-family:'Cormorant Garamond',serif;font-size:2.9rem;font-weight:600;line-height:1;}
-.tile .l{font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:#8d7767;margin-top:8px;}
+.tile .l{font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:#6B7896;margin-top:8px;}
 .panel{background:#fff;border:1px solid var(--sand);border-radius:26px;padding:26px 28px;margin-bottom:14px;}
 .ptitle{font-family:'Cormorant Garamond',serif;font-size:2.15rem;font-weight:600;line-height:1.1;margin:14px 0 6px 0;}
 .psub{color:var(--cocoa);font-size:1rem;line-height:1.55;min-height:3.1em;}
 .chip{display:inline-block;padding:5px 14px;border-radius:999px;margin:0 6px 6px 0;font-size:.78rem;font-weight:600;
-      letter-spacing:.04em;background:var(--cream);color:#8d7767;}
+      letter-spacing:.04em;background:var(--cream);color:#6B7896;}
 .chip.now{background:var(--terra);color:#fff;} .chip.done{background:#E3EBE4;color:#566F5B;}
 .bar{height:7px;border-radius:99px;background:var(--cream);margin-top:18px;overflow:hidden;}
 .bar>div{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--tan),var(--terra));}
-.pct{font-size:.78rem;color:#8d7767;margin-top:6px;letter-spacing:.08em;}
+.pct{font-size:.78rem;color:#6B7896;margin-top:6px;letter-spacing:.08em;}
 .vcard{border-radius:28px;padding:34px 28px;text-align:center;border:1px solid var(--sand);background:#fff;}
 .vcard .lab{font-size:.74rem;letter-spacing:.28em;text-transform:uppercase;font-weight:700;}
 .vcard .vname{font-family:'Cormorant Garamond',serif;font-size:3.6rem;font-weight:600;line-height:1.05;margin:10px 0 6px 0;word-break:break-word;}
@@ -548,61 +548,74 @@ header[data-testid="stHeader"]{background:transparent;}
 .meter>i{position:absolute;top:-5px;width:2px;height:17px;background:var(--cocoa);opacity:.55;}
 .avatar{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin-bottom:10px;
         font-family:'Cormorant Garamond',serif;font-weight:700;font-size:1.7rem;color:#fff;
-        background:linear-gradient(135deg,var(--tan),var(--terra));box-shadow:0 8px 18px -8px rgba(181,119,90,.8);}
+        background:linear-gradient(135deg,var(--tan),var(--terra));box-shadow:0 8px 18px -8px rgba(62,110,228,.8);}
 .portrait{width:84px;height:84px;border-radius:50%;object-fit:cover;border:3px solid #fff;
-          box-shadow:0 8px 18px -8px rgba(90,67,54,.55);margin-bottom:10px;}
+          box-shadow:0 8px 18px -8px rgba(35,54,92,.55);margin-bottom:10px;}
 .portrait.big{width:120px;height:120px;}
 .note{border-radius:18px;padding:15px 20px;margin:8px 0 14px 0;font-size:.96rem;line-height:1.55;
-      border:1px solid #E6D8C6;background:#F4EDE3;}
+      border:1px solid #D6E1F8;background:#EFF4FE;}
 .note.warn{background:#FBF0DC;border-color:#E9D3A5;} .note.error{background:#F8E6E2;border-color:#E6BDB6;}
 .note.ok{background:#E8F0E9;border-color:#BFD3C3;}
-.note,.note *{color:#2B211B !important;} .note code{background:rgba(90,67,54,.08);padding:1px 6px;border-radius:6px;}
-[data-testid="stPopover"] button,[data-testid="stPopoverButton"]{background:#fff !important;border:1px solid #E6D8C6 !important;
-      color:#5A4336 !important;} [data-testid="stPopover"] button *{color:#5A4336 !important;}
+.note,.note *{color:#121C36 !important;} .note code{background:rgba(35,54,92,.08);padding:1px 6px;border-radius:6px;}
+[data-testid="stPopover"] button,[data-testid="stPopoverButton"]{background:#fff !important;border:1px solid #D6E1F8 !important;
+      color:#23365C !important;} [data-testid="stPopover"] button *{color:#23365C !important;}
 [data-testid="stPopoverBody"],[data-baseweb="popover"] > div{background:#fff !important;}
-[data-testid="stPopoverBody"] *{color:#2B211B !important;}
+[data-testid="stPopoverBody"] *{color:#121C36 !important;}
 .step{background:#fff;border:1px solid var(--sand);border-radius:22px;padding:22px;height:100%;}
 .step .no{font-family:'Cormorant Garamond',serif;font-size:2.2rem;color:var(--tan);font-weight:600;line-height:1;}
 .step b{display:block;margin:6px 0 4px 0;} .step span{color:var(--cocoa);font-size:.93rem;line-height:1.5;}
 
 /* ---- force dark brown text on the light page, even when the Mac is in dark mode ---- */
 :root{color-scheme:light;}
-.stApp{color:#2B211B !important;}
+.stApp{color:#121C36 !important;}
 [data-testid="stHeader"] a,[data-testid="stHeader"] span,[data-testid="stHeader"] p,[data-testid="stHeader"] button,
-[data-testid="stHeader"] svg{color:#2B211B !important;fill:#2B211B !important;}
+[data-testid="stHeader"] svg{color:#121C36 !important;fill:#121C36 !important;}
 [data-testid="stMarkdownContainer"] p,[data-testid="stMarkdownContainer"] li,[data-testid="stMarkdownContainer"] strong,
 [data-testid="stMarkdownContainer"] h1,[data-testid="stMarkdownContainer"] h2,[data-testid="stMarkdownContainer"] h3,
 [data-testid="stMarkdownContainer"] h4,[data-testid="stWidgetLabel"] p,[data-testid="stWidgetLabel"] label,
 [data-testid="stCaptionContainer"],[data-testid="stCaptionContainer"] p,[data-testid="stSidebar"] *,
-label,[data-testid="stMetricValue"],[data-testid="stMetricLabel"]{color:#2B211B !important;}
-input,textarea{color:#2B211B !important;-webkit-text-fill-color:#2B211B !important;background:#fff !important;}
+label,[data-testid="stMetricValue"],[data-testid="stMetricLabel"]{color:#121C36 !important;}
+input,textarea{color:#121C36 !important;-webkit-text-fill-color:#121C36 !important;background:#fff !important;}
 [data-baseweb="input"],[data-baseweb="base-input"]{background:#fff !important;}
-[data-testid="stAlert"] p,[data-testid="stAlert"] div{color:#2B211B !important;}
-.hero p,.psub,.vsub,.step span{color:#5A4336 !important;}
-.eyebrow{color:#B5775A !important;}
-.hero h1,.hero h1 *{color:#2B211B !important;}
+[data-testid="stAlert"] p,[data-testid="stAlert"] div{color:#121C36 !important;}
+.hero p,.psub,.vsub,.step span{color:#23365C !important;}
+.eyebrow{color:#3E6EE4 !important;}
+.hero h1,.hero h1 *{color:#121C36 !important;}
 [data-testid="stBaseButton-primary"],[data-testid="stBaseButton-primary"] *{color:#fff !important;}
-[data-testid="stBaseButton-secondary"],[data-testid="stBaseButton-secondary"] *{color:#5A4336 !important;}
+[data-testid="stBaseButton-secondary"],[data-testid="stBaseButton-secondary"] *{color:#23365C !important;}
 /* ---- top navigation bar (the sidebar is not used) ---- */
 [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="collapsedControl"]{display:none !important;}
-.brand{font-family:'Cormorant Garamond',serif;font-size:2rem;font-weight:700;line-height:1;margin:0 0 8px 2px;color:#2B211B !important;}
-.brand span{font-family:'Manrope',sans-serif;font-size:.68rem;letter-spacing:.28em;text-transform:uppercase;color:#B5775A !important;margin-left:12px;font-weight:700;}
-.st-key-nav [data-testid="stHorizontalBlock"],.st-key-goto [data-testid="stHorizontalBlock"],.st-key-tiles [data-testid="stHorizontalBlock"]{gap:.5rem;flex-wrap:wrap;}
-.st-key-nav button,.st-key-goto button{padding:.45rem .5rem !important;font-size:.92rem;}
+.brand{font-family:'Cormorant Garamond',serif;font-size:2rem;font-weight:700;line-height:1;margin:0 0 8px 2px;color:#121C36 !important;}
+.brand span{font-family:'Manrope',sans-serif;font-size:.68rem;letter-spacing:.28em;text-transform:uppercase;color:#3E6EE4 !important;margin-left:12px;font-weight:700;}
+.brand span{display:block;margin:6px 0 0 0;}
+.st-key-nav button{min-height:3rem;border-radius:14px !important;}
+.st-key-goto{display:none;}
+@media (min-width: 900px){
+ .st-key-nav{position:fixed;left:0;top:0;bottom:0;width:250px !important;padding:40px 20px;background:#EFF4FE;
+             border-right:1px solid #D6E1F8;z-index:999990;overflow-y:auto;}
+ .stApp .block-container{margin-left:250px;max-width:calc(100% - 250px);padding-left:3rem;padding-right:3rem;}
+ .st-key-nav .brand{margin-bottom:18px;}
+}
+@media (max-width: 899px){
+ .st-key-navrow{flex-direction:row !important;gap:.4rem;}
+ .st-key-navrow{flex-wrap:wrap !important;}
+ .st-key-navrow>div{flex:1 1 30% !important;min-width:0;}
+ .st-key-nav button{padding:.4rem .2rem !important;font-size:.85rem;}
+}
 /* ---- tablets ---- */
 @media (max-width: 1024px){
  .block-container{padding-left:1.4rem;padding-right:1.4rem;max-width:100%;}
- .hero{padding:28px 30px;} .hero h1{font-size:2.5rem;}
+ .hero h1{font-size:2.5rem;}
 }
 /* ---- phones ---- */
 @media (max-width: 640px){
  .block-container{padding:1rem .8rem 3rem .8rem;}
- .hero{padding:20px 18px;border-radius:20px;margin-bottom:16px;} .hero h1{font-size:1.9rem;} .hero p{font-size:.94rem;}
+ .hero{padding:0 0 12px 0;margin-bottom:14px;} .hero h1{font-size:1.9rem;} .hero p{font-size:.94rem;}
  .tile{padding:14px;border-radius:18px;} .tile .n{font-size:2rem;} .tile .l{font-size:.62rem;}
  .panel{padding:18px;border-radius:20px;} .ptitle{font-size:1.6rem;} .psub{font-size:.95rem;}
  .vcard{padding:22px 16px;border-radius:22px;} .vcard .vname{font-size:2.5rem;}
  .brand{font-size:1.7rem;}
- .st-key-nav [data-testid="stColumn"],.st-key-goto [data-testid="stColumn"]{min-width:30% !important;flex:1 1 30% !important;}
+ .st-key-tiles [data-testid="stHorizontalBlock"]{flex-wrap:wrap;}
  .st-key-tiles [data-testid="stColumn"]{min-width:45% !important;flex:1 1 45% !important;}
 }
 </style>
@@ -652,7 +665,7 @@ def guide_gif():
 
 
 def portrait_jpeg(frame_rgb, box, out=200):
-    """Square portrait around the detected face, as JPEG bytes (shown on the People page)."""
+    """Square portrait around the detected face, as JPEG bytes (shown in the People page)."""
     h, w = frame_rgb.shape[:2]
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     side = int(1.7 * max(box[2] - box[0], box[3] - box[1]))
@@ -676,7 +689,7 @@ def embed_one(eng, crop):
 # ====================================================================== camera
 W, H = 640, 480
 CAM_ERROR = ("The camera could not be opened. On a Mac, allow camera access for your terminal in "
-             "System Settings > Privacy & Security > Camera, or change the camera number in Settings.")
+             "System Settings > Privacy & Security > Camera, or check that no other app is using the camera.")
 NO_MODEL = "`model_best.pt` was not found. Finish the notebook (it saves this file), then reload this page."
 
 
@@ -796,10 +809,9 @@ ss.setdefault("br", new_br())
 ss.setdefault("reg_stage", "idle")       # idle | scanning | naming
 ss.setdefault("scan", new_scan())
 ss.setdefault("live", False)
-ss.setdefault("page", "Home")
+ss.setdefault("page", "Enroll")
 
-PAGES = [("Home", "home"), ("Enroll", "face"), ("Recognize", "lock_open"), ("People", "group"),
-         ("Activity", "history"), ("Settings", "settings")]
+PAGES = [("Enroll", "face"), ("Recognize", "lock_open"), ("People", "group"), ("Activity", "history"), ("About", "info")]
 
 
 def go(name):
@@ -846,8 +858,8 @@ thr, cam_idx, liveness, sens, margin = ss["thr"], ss["cam"], ss["live_check"], s
 
 # ================================================================ admin gate
 def admin_ok():
-    """True when no ADMIN_PASSWORD is set (your own computer) or the right password was typed."""
-    return (not get_secret("ADMIN_PASSWORD")) or bool(ss.get("admin_ok"))
+    """True only after the right ADMIN_PASSWORD was typed."""
+    return bool(get_secret("ADMIN_PASSWORD")) and bool(ss.get("admin_ok"))
 
 
 def admin_logout():
@@ -858,10 +870,13 @@ def admin_gate():
     """Private pages (People, Activity). Returns True when the visitor may see them."""
     if admin_ok():
         return True
+    if not get_secret("ADMIN_PASSWORD"):
+        note(kind="warn", text="This page is locked. Add `ADMIN_PASSWORD` to the app's secrets to unlock it.")
+        return False
     note(kind="warn", text="This page is only for the project owner. Enter the admin password to open it.")
     with st.form("admin_form"):
         entered = st.text_input("Admin password", type="password")
-        go_ = st.form_submit_button("Open", type="primary")
+        go_ = st.form_submit_button("Unlock", type="primary")
     if go_:
         if hmac.compare_digest(str(entered), str(get_secret("ADMIN_PASSWORD"))):
             ss.admin_ok = True
@@ -897,7 +912,7 @@ def direction_words(sector):
     return " and ".join(parts) if parts else "around"
 
 
-CARD = {"idle": ("Waiting", "#8d7767"), "checking": ("Looking", "#B5775A"), "unknown": ("Not recognised", "#B4655E"),
+CARD = {"idle": ("Waiting", "#6B7896"), "checking": ("Looking", "#3E6EE4"), "unknown": ("Not recognised", "#B4655E"),
         "liveness": ("One more step", "#B58B3C"), "granted": ("Access granted", "#5E8566")}
 
 
@@ -916,14 +931,11 @@ def card_html(state, name="", sub="", score=None, thr_=None, photo=None):
 
 
 # ===================================================================== HOME
-def page_home():
-    hero("Face access", "Visage", "Enroll your face with your camera, then be recognised by name. "
-         "Only numbers that describe each face and one small portrait are stored, and enrolled details cannot be edited or deleted.")
+def page_about():
+    hero("About", "About Visage", "What the app is, how it works and how well it performs.")
+    st.markdown("Enroll your face with your camera, then be recognised by name. Only numbers that describe "
+                "each face and one small portrait are stored, and enrolled details cannot be edited or deleted.")
     users, today = db_list_users(), db_today_stats()
-    st.markdown("### Where do you want to go?")
-    with st.container(key="goto"):
-        for col, (name, icon) in zip(st.columns(5, gap="small"), PAGES[1:]):
-            col.button(name, icon=f":material/{icon}:", key=f"goto_{name}", width="stretch", on_click=go, args=(name,))
     st.write("")
     with st.container(key="tiles"):
         c = st.columns(4)
@@ -932,23 +944,12 @@ def page_home():
     c[2].markdown(tile(today["granted"], "Granted today"), unsafe_allow_html=True)
     c[3].markdown(tile(today["total"] - today["granted"], "Denied today"), unsafe_allow_html=True)
     st.write("")
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        st.markdown("### Last 14 days")
-        daily = db_daily_counts()
-        if daily:
-            st.bar_chart(pd.DataFrame(daily).set_index("day")[["granted", "denied"]], color=["#7C9A82", "#C98F85"])
-        else:
-            note(kind="info", text="Nothing here yet. Enroll someone, then open Recognize.")
-    with right:
-        st.markdown("### Recent activity")
-        logs = db_get_logs(limit=8) if admin_ok() else []
-        if not admin_ok():
-            st.caption("Names and times are only visible to the project owner.")
-        elif logs:
-            st.dataframe(pd.DataFrame(logs)[["ts", "name", "result"]], hide_index=True, width="stretch")
-        else:
-            st.caption("No attempts recorded yet.")
+    st.markdown("### Last 14 days")
+    daily = db_daily_counts()
+    if daily:
+        st.bar_chart(pd.DataFrame(daily).set_index("day")[["granted", "denied"]], color=["#5E9C7C", "#C98F85"])
+    else:
+        note(kind="info", text="Nothing here yet. Enroll someone, then open Recognize.")
     st.write("")
     st.markdown("### How it works")
     s = st.columns(3, gap="medium")
@@ -959,6 +960,31 @@ def page_home():
         col.markdown(f'<div class="step"><div class="no">{n}</div><b>{t}</b><span>{d}</span></div>', unsafe_allow_html=True)
     if not eng:
         note(kind="warn", text=NO_MODEL)
+    show_results()
+
+
+def show_results():
+    st.markdown("### Results")
+    cfg = eng["cfg"] if eng else {}
+    c = st.columns(3)
+    c[0].metric("LFW accuracy", f"{cfg['lfw_accuracy'] * 100:.1f}%" if "lfw_accuracy" in cfg else "-")
+    c[1].metric("ROC-AUC", cfg.get("lfw_auc", "-"))
+    c[2].metric("Match threshold", DEFAULTS["thr"])
+    for title, table, picture in [("Verification", "results_verification.csv", "verification_results.png"),
+                                  ("Identification", "results_identification.csv", None),
+                                  ("Occlusion", "results_occlusion.csv", None),
+                                  ("Model comparison", None, "model_comparison.png"),
+                                  ("Training curves", None, "training_curves.png")]:
+        files = [os.path.join(BASE, n) for n in (table, picture) if n]
+        files = [p for p in files if os.path.exists(p)]
+        if files:
+            with st.expander(title):
+                for p in files:
+                    if p.endswith(".csv"):
+                        st.dataframe(pd.read_csv(p), hide_index=True, width="stretch")
+                    else:
+                        st.image(p, width="stretch")
+    st.caption(f"Model: {eng['name'] if eng else 'not found'}. Database: {database_kind()}.")
 
 
 # ================================================================== ENROLL
@@ -1589,7 +1615,7 @@ _CAM_HTML = r"""<!doctype html>
 <style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden;}
 #wrap{width:100%;position:relative;}
-canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F3;}
+canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FFFFFF;}
 #vid{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;}
 </style></head>
 <body>
@@ -1597,8 +1623,8 @@ canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F
 <script>
 (function () {
   var S = 640, CH = 720, CX = 320, CY = 316, R = 226, NT = 72, NS = 24;
-  var IVORY = "#FBF8F3", COCOA = "#5A4336";
-  var SAND = [226, 213, 198], TAN = [212, 168, 140], TERRA = [181, 119, 90], SAGE = [124, 154, 130],
+  var IVORY = "#FFFFFF", COCOA = "#23365C";
+  var SAND = [214, 225, 248], TAN = [134, 166, 240], TERRA = [62, 110, 228], SAGE = [124, 154, 130],
       ROSE = [180, 101, 94], GOLD = [201, 164, 92];
 
   var canvas = document.getElementById("c"), ctx = canvas.getContext("2d");
@@ -1670,7 +1696,7 @@ canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F
       ctx.fillStyle = "rgba(255,236,220,0.06)"; ctx.fillRect(CX - R, CY - R, 2 * R, 2 * R);
     } else {
       var g = ctx.createRadialGradient(CX, CY, 10, CX, CY, R);
-      g.addColorStop(0, "#F4EDE3"); g.addColorStop(1, "#E2D5C6");
+      g.addColorStop(0, "#EFF4FE"); g.addColorStop(1, "#D6E1F8");
       ctx.fillStyle = g; ctx.fillRect(CX - R, CY - R, 2 * R, 2 * R);
       ctx.strokeStyle = rgb(TAN); ctx.lineWidth = 3;
       ctx.beginPath(); ctx.ellipse(CX, CY - 20, 88, 112, 0, 0, Math.PI * 2); ctx.stroke();
@@ -1713,7 +1739,7 @@ canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F
     if (m < 0.12) return;
     var a = Math.atan2(v, u), rr = (R - 34) * Math.min(1, m / 1.3);
     var x = CX + rr * Math.cos(a), y = CY + rr * Math.sin(a);
-    ctx.fillStyle = "rgba(251,248,243,0.35)"; ctx.beginPath(); ctx.arc(x, y, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.beginPath(); ctx.arc(x, y, 24, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = IVORY; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = rgb(TERRA); ctx.lineWidth = 2; ctx.stroke();
   }
@@ -1737,7 +1763,7 @@ canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F
     for (var k = 0; k < 3; k++) {
       var off = (k + phase) * 20 - 20, x = cx + dx * off;
       var fade = Math.max(0.2, 1 - Math.abs((k + phase) / 3 - 0.5) * 1.4);
-      ctx.strokeStyle = rgb(mix([251, 248, 243], GOLD, fade)); ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.strokeStyle = rgb(mix([255, 255, 255], GOLD, fade)); ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round";
       ctx.beginPath(); ctx.moveTo(x - dx * 10, CY - 22); ctx.lineTo(x + dx * 10, CY); ctx.lineTo(x - dx * 10, CY + 22); ctx.stroke();
     }
   }
@@ -2115,7 +2141,7 @@ def page_recognize_auto(ids, names, vecs):
 
 # ==================================================================== PEOPLE
 def page_people():
-    hero("People", "Enrolled faces", "Everyone who has been enrolled. Once a person is added, their details are locked and cannot be edited or deleted here.")
+    hero("People", "Enrolled people", "Everyone who has been enrolled.")
     if not admin_gate():
         return
     can_delete = bool(get_secret("ADMIN_PASSWORD")) and bool(ss.get("admin_ok"))      # only a logged-in admin
@@ -2127,6 +2153,7 @@ def page_people():
         return
     q = st.text_input("Search", placeholder="Search by name", label_visibility="collapsed")
     users = [u for u in users if q.lower() in u["name"].lower()]
+    st.caption(f"{len(users)} people shown")
     cols = st.columns(3, gap="medium")
     for i, u in enumerate(users):
         with cols[i % 3]:
@@ -2148,10 +2175,11 @@ def page_people():
 
 # ================================================================== ACTIVITY
 def page_activity():
-    hero("Activity", "Every attempt, on record", "Filter by date, check similarity scores and download the log.")
+    hero("Activity", "Activity log", "Every recognition attempt. Filter by date, result or name.")
     if not admin_gate():
         return
-    if get_secret("ADMIN_PASSWORD") and ss.get("admin_ok"):                        # only a logged-in admin
+    st.button("Lock admin pages", on_click=admin_logout, key="lock_activity")
+    if admin_ok():
         with st.popover("Admin: clear all history", width="stretch"):
             st.caption("This removes every row of the activity log. Enrolled people are not touched.")
             sure_log = st.checkbox("Yes, delete the whole history for good", key="ck_clear_log")
@@ -2161,7 +2189,12 @@ def page_activity():
     today = dt.date.today()
     rng = st.date_input("Date range", value=(today - dt.timedelta(days=7), today))
     start, end = (rng[0], rng[1]) if isinstance(rng, (tuple, list)) and len(rng) == 2 else (rng, rng)
-    logs = db_get_logs(start, end)
+    a, b = st.columns(2)
+    result = a.segmented_control("Result", ["All", "Granted", "Denied"], default="All", key="f_result")
+    who = b.text_input("Name", placeholder="Search by name", key="f_name").strip().lower()
+    logs = [r for r in db_get_logs(start, end)
+            if who in (r["name"] or "").lower()
+            and (result in (None, "All") or (r["result"] == "granted") == (result == "Granted"))]
     if not logs:
         note(kind="info", text="No records in this range.")
     else:
@@ -2177,62 +2210,17 @@ def page_activity():
         st.download_button("Download CSV", df.to_csv(index=False), "activity_log.csv", "text/csv")
 
 
-# ================================================================ SETTINGS
-def _store(key, widget_key):
-    ss[key] = ss[widget_key]
-
-
-def _reset_threshold():
-    ss["thr"] = ss["w_thr"] = DEFAULTS["thr"]
-
-
-def page_settings():
-    hero("Settings", "Make it yours", "Choose how strict recognition is, which camera to use and how the enrollment ring behaves.")
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        st.markdown("### Recognition")
-        st.slider("Match threshold", 0.0, 1.0, float(ss["thr"]), 0.01, key="w_thr", on_change=_store,
-                  args=("thr", "w_thr"), help="Higher is stricter: fewer wrong matches, more missed faces.")
-        st.checkbox("Ask for a head turn before access", value=ss["live_check"], key="w_live", on_change=_store,
-                    args=("live_check", "w_live"), help="A simple liveness check: a flat photo cannot turn its head.")
-        st.slider("Margin over the next person", 0.0, 0.15, float(ss["margin"]), 0.01, key="w_margin", on_change=_store,
-                  args=("margin", "w_margin"), help="With two or more people enrolled, the best match must beat the next "
-                  "one by this much. It helps with look-alikes such as brothers.")
-        st.button("Reset threshold to the starting value", on_click=_reset_threshold)
-    with c2:
-        st.markdown("### Camera and enrollment")
-        if not LOCAL:
-            st.caption("Your browser asks for permission to use the camera. Nothing else to set up here.")
-        else:
-            st.number_input("Camera number", 0, 5, int(ss["cam"]), key="w_cam", on_change=_store, args=("cam", "w_cam"),
-                            help="Use 1 if your Mac opens the iPhone camera first.")
-            st.slider("Scan sensitivity", 0.6, 1.8, float(ss["sens"]), 0.1, key="w_sens", on_change=_store,
-                      args=("sens", "w_sens"), help="Raise it if the ring is hard to fill. Lower it if it fills too easily.")
-    if LOCAL:
-        st.markdown("### Camera mode")
-        mode = st.radio("Camera mode", ["live", "browser"], index=0 if ss["cam_mode"] == "live" else 1, key="w_mode",
-                        format_func=lambda m: "Live camera on this computer (smooth ring)" if m == "live"
-                        else "Browser camera, photo by photo (the same as the online version)",
-                        on_change=_store, args=("cam_mode", "w_mode"), label_visibility="collapsed")
-    st.markdown("### Model and data")
-    cfg = eng["cfg"] if eng else {}
-    facts = [("Model in use", eng["name"] if eng else "not found"), ("Computing on", str(eng["device"]) if eng else "-"),
-             ("LFW accuracy", f"{cfg['lfw_accuracy'] * 100:.1f} %" if "lfw_accuracy" in cfg else "-"),
-             ("ROC-AUC", cfg.get("lfw_auc", "-")), ("Threshold from the notebook", cfg.get("threshold", "-")), ("Starting threshold in the app", DEFAULTS["thr"]),
-             ("Database", database_kind()), ("People enrolled", len(db_list_users()))]
-    rows = "".join(f'<tr><td style="padding:6px 18px 6px 0;color:#8d7767">{k}</td><td><b>{v}</b></td></tr>' for k, v in facts)
-    st.markdown(f'<div class="panel"><table>{rows}</table></div>', unsafe_allow_html=True)
-
-
 # ================================================================== navigation
-def top_bar():
-    st.markdown('<div class="brand">Visage<span>face access</span></div>', unsafe_allow_html=True)
+def nav_bar():
+    """One menu only: a sidebar on a computer, a row of buttons at the top on a phone."""
     with st.container(key="nav"):
-        for col, (name, icon) in zip(st.columns(len(PAGES), gap="small"), PAGES):
-            col.button(name, icon=f":material/{icon}:", key=f"nav_{name}", width="stretch",
+        st.markdown('<div class="brand">Visage<span>face access</span></div>', unsafe_allow_html=True)
+        row = st.container(key="navrow")
+        for name, icon in PAGES:
+            row.button(name, icon=f":material/{icon}:", key=f"nav_{name}", width="stretch",
                        type="primary" if ss.page == name else "secondary", on_click=go, args=(name,))
 
 
-top_bar()
-{"Home": page_home, "Enroll": page_register, "Recognize": page_recognize, "People": page_people,
- "Activity": page_activity, "Settings": page_settings}[ss.page]()
+nav_bar()
+{"Enroll": page_register, "Recognize": page_recognize, "People": page_people, "Activity": page_activity,
+ "About": page_about}.get(ss.page, page_register)()

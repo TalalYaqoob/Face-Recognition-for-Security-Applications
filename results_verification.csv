@@ -1,0 +1,3 @@
+,Accuracy (10-fold),ROC-AUC,EER (FAR = FRR),FRR at FAR = 1%,Threshold at EER
+Trained by us,87.15 +- 1.32 %,0.9424,12.83 %,53.50 %,0.692
+Pretrained (VGGFace2),95.65 +- 0.98 %,0.9718,5.27 %,8.80 %,0.381

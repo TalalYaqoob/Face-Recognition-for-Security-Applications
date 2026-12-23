@@ -1,0 +1,9 @@
+model,occlusion,accuracy %,ROC-AUC
+Trained by us,none,87.17,0.9424
+Trained by us,sunglasses,72.17,0.8079
+Trained by us,mask,81.0,0.9001
+Trained by us,hat,77.73,0.873
+Pretrained (VGGFace2),none,94.73,0.9718
+Pretrained (VGGFace2),sunglasses,78.17,0.9276
+Pretrained (VGGFace2),mask,86.63,0.9452
+Pretrained (VGGFace2),hat,93.15,0.9653

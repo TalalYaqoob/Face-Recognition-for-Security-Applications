@@ -1,0 +1,9 @@
+,Trained by us,Pretrained (VGGFace2)
+Gallery (people),100,100
+Enrolment photos per person,2,2
+Threshold (1% of strangers accepted),0.969,0.671
+Rank-1 accuracy (no threshold),50.6 %,94.0 %
+Known: correctly identified,6.0 %,86.4 %
+Known: rejected (FRR),91.5 %,12.8 %
+Known: accepted as the wrong person,2.6 %,0.9 %
+Strangers accepted (FAR),1.1 %,1.1 %
