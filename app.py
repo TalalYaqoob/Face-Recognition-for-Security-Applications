@@ -413,6 +413,7 @@ def db_add_user(name, shots, photo=None):
         uid = c.execute(insert(_users).values(name=name, created_at=_now(), photo=photo)).inserted_primary_key[0]
         c.execute(insert(_emb), [{"user_id": uid, "pose": p, "vector": np.asarray(v, np.float32).tobytes()}
                                  for p, v in shots])
+    db_gallery.clear()
     return uid
 
 
@@ -429,14 +430,17 @@ def db_list_users():
 def db_rename_user(uid, name):
     with _engine().begin() as c:
         c.execute(update(_users).where(_users.c.id == uid).values(name=name))
+    db_gallery.clear()
 
 
 def db_delete_user(uid):
     with _engine().begin() as c:
         c.execute(delete(_emb).where(_emb.c.user_id == uid))
         c.execute(delete(_users).where(_users.c.id == uid))
+    db_gallery.clear()
 
 
+@st.cache_data(ttl=60, show_spinner=False)
 def db_gallery():
     """All stored embeddings -> (user_ids (N,), names list, vectors (N,512))."""
     q = select(_users.c.id, _users.c.name, _emb.c.vector).select_from(_emb.join(_users, _users.c.id == _emb.c.user_id))
@@ -861,7 +865,7 @@ _cfg = eng["cfg"] if eng else {}
 # Starting value: the notebook's 1:N threshold, but never stricter than 0.80, and never below the 1:1 threshold.
 default_thr = max(float(_cfg.get("verification_threshold", 0.0)), min(float(_cfg.get("threshold", 0.5)), 0.80))
 
-DEFAULTS = {"thr": round(min(default_thr, 1.0), 2), "cam": 0, "live_check": True, "sens": 1.0, "margin": 0.04,
+DEFAULTS = {"thr": round(min(default_thr, 1.0), 2), "cam": 0, "live_check": True, "sens": 1.25, "margin": 0.04,
             "cam_mode": "live" if LOCAL else "browser"}
 for _k, _v in DEFAULTS.items():
     ss.setdefault(_k, _v)                     # settings live in session_state so every page can read them
@@ -1832,8 +1836,8 @@ canvas{width:100%;height:auto;display:block;border-radius:24px;background:#FBF8F
   function maybeSend(nowMs) {
     if (!camReady || A.done || !vid.videoWidth) return;
     if (awaiting && nowMs - sentAt > 12000) awaiting = false;              // the server never answered: try again
-    if (awaiting || nowMs - lastSend < 250) return;
-    var w = 480, h = Math.round(w * vid.videoHeight / vid.videoWidth);
+    if (awaiting || nowMs - lastSend < 120) return;
+    var w = 360, h = Math.round(w * vid.videoHeight / vid.videoWidth);
     tmp.width = w; tmp.height = h;
     try { tctx.drawImage(vid, 0, 0, w, h); } catch (e) { return; }
     seq += 1; awaiting = true; lastSend = nowMs; sentAt = nowMs;
@@ -1906,7 +1910,7 @@ def decode_frame(data_url):
 
 def analyse_frame(engine, frame):
     """Find the face in one picture and compute its embedding. None if there is no usable face."""
-    det = engine["detector"].detect(frame, max_side=480)
+    det = engine["detector"].detect(frame, max_side=320)
     if det is None:
         return None
     box, pts, _ = det
@@ -1934,7 +1938,7 @@ def web_enroll_step(ws, arr):
            else int(10 * S["center_n"] / 2))
     ws.update(hint=shown, stage=S["stage"], ring=[1.0 if f else 0.0 for f in S["filled"]], target=target,
               u=float(u), v=float(v), face=res is not None, pct=min(pct, 99))
-    if sum(S["filled"]) >= 20 and sum(S["hit"]) >= 6:
+    if sum(S["filled"]) >= 17 and sum(S["hit"]) >= 5:
         ws["done"], ws["pct"] = True, 100
 
 
@@ -1970,6 +1974,12 @@ def page_register_auto():
         return
 
     ws = ss.ws
+    val = ss.get(f"vcam_enroll_{ss.wkey}")
+    if val and val.get("seq", -1) >= 0 and val["seq"] != ws["seq"] and not ws["done"]:     # a new picture arrived
+        ws["seq"] = val["seq"]
+        arr = decode_frame(val["img"])
+        if arr is not None:
+            web_enroll_step(ws, arr)
     with left:
         val = cam_widget(mode="enroll", hint=ws["hint"], stage=ws["stage"], ring=ws["ring"], target=ws["target"],
                          u=ws["u"], v=ws["v"], face=ws["face"], done=ws["done"], ack=ws["seq"],
@@ -1981,13 +1991,6 @@ def page_register_auto():
             st.button("Use photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
             st.button("Cancel", on_click=restart_stream, width="stretch")
         return
-    if val and val.get("seq", -1) >= 0 and val["seq"] != ws["seq"] and not ws["done"]:     # a new picture arrived
-        ws["seq"] = val["seq"]
-        arr = decode_frame(val["img"])
-        if arr is not None:
-            web_enroll_step(ws, arr)
-        st.rerun()
-
     with right:
         if ws["seq"] < 0:
             st.markdown(panel_html("Starting the camera", "Tap Allow when your browser asks to use the camera. Your own "
@@ -2113,16 +2116,7 @@ def page_recognize_auto(ids, names, vecs):
     if ss.wr is None:
         ss.wr = Recognizer((ids, names, vecs), {"thr": thr, "margin": margin, "liveness": liveness})
     wr = ss.wr
-    with left:
-        val = cam_widget(mode="recognize", state=wr.state, name=wr.name, arrow=wr.arrow, hint=wr.hint(), face=wr.face,
-                         done=False, ack=wr.seq, key=f"vcam_rec_{ss.wkey}", default=None)
-    if val and val.get("error"):
-        with right:
-            note(kind="error", text="The camera could not be opened. Allow the camera for this site in your browser "
-                                    "settings and reload, or use photo mode.")
-            st.button("Use photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
-            st.button("Cancel", on_click=restart_stream, width="stretch")
-        return
+    val = ss.get(f"vcam_rec_{ss.wkey}")
     if val and val.get("seq", -1) >= 0 and val["seq"] != wr.seq:                            # a new picture arrived
         wr.seq = val["seq"]
         arr = decode_frame(val["img"])
@@ -2141,8 +2135,18 @@ def page_recognize_auto(ids, names, vecs):
                 elif r["state"] == "unknown":
                     db_add_log(None, "Unknown", r["score"], "unknown")
                 R["result"], ss.wr = r, None
-        st.rerun()
+                st.rerun()
 
+    with left:
+        val = cam_widget(mode="recognize", state=wr.state, name=wr.name, arrow=wr.arrow, hint=wr.hint(), face=wr.face,
+                         done=False, ack=wr.seq, key=f"vcam_rec_{ss.wkey}", default=None)
+    if val and val.get("error"):
+        with right:
+            note(kind="error", text="The camera could not be opened. Allow the camera for this site in your browser "
+                                    "settings and reload, or use photo mode.")
+            st.button("Use photo mode", type="primary", on_click=set_photo_mode, args=(True,), width="stretch")
+            st.button("Cancel", on_click=restart_stream, width="stretch")
+        return
     with right:
         st.markdown(panel_html("Starting the camera" if wr.seq < 0 else "Recognising",
                                "Tap Allow when your browser asks to use the camera. Your own picture appears in the circle "
