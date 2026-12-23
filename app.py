@@ -634,6 +634,28 @@ input,textarea{color:#2B211B !important;-webkit-text-fill-color:#2B211B !importa
 [data-testid="stExpander"] details{background:#fff;border:1px solid #E6D8C6;border-radius:18px;}
 @media (min-width: 900px){.st-key-nav{background:linear-gradient(180deg,#F8ECE1,#F4EDE3);} .st-key-nav button{justify-content:flex-start;padding-left:1.2rem !important;}}
 @media (max-width: 640px){.hero{padding:20px 18px;border-radius:20px;} .hero h1{font-size:1.9rem;}}
+/* ---- phones: menu, instructions and action on one screen ---- */
+@media (max-width: 899px){
+ .stApp .block-container{padding:2.8rem .7rem 1rem .7rem;}
+ .st-key-nav .brand{display:none;}
+ .st-key-navrow{flex-wrap:nowrap !important;gap:.3rem !important;}
+ .st-key-navrow>div{flex:1 1 0 !important;width:0;min-width:0 !important;}
+ .st-key-nav button{min-height:3.1rem;padding:.3rem 0 !important;border-radius:12px !important;}
+ .st-key-nav button,.st-key-nav button>div,.st-key-nav button>div>span{flex-direction:column !important;gap:1px !important;}
+ .st-key-nav button p{font-size:.68rem !important;line-height:1.1;}
+ .hero{background:none;border:none;padding:0;margin:0;}
+ .hero h1{font-size:1.55rem !important;margin:0;padding:0;}
+ .hero p{display:none;}
+ .st-key-idle_art,.st-key-result_art{display:none;}
+ iframe[title*="visage_cam"]{width:min(100%,44vh) !important;display:block;margin:0 auto;}
+ .panel{padding:12px 14px;margin-bottom:0;border-radius:16px;}
+ .ptitle{display:none;}
+ .psub{font-size:.85rem;min-height:0;line-height:1.4;}
+ .chip{padding:3px 10px;font-size:.7rem;margin-bottom:4px;}
+ .bar{margin-top:8px;}
+ [data-testid="stForm"]{padding:12px;border-radius:16px;}
+ .vcard{padding:14px;} .vcard .vname{font-size:2rem;} .portrait.big{width:80px;height:80px;}
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1946,7 +1968,7 @@ def page_register_auto():
     B = ss.be
     left, right = st.columns([1.1, 1], gap="large")
     if not B["active"]:                                           # name and consent first
-        left.image(guide_gif(), width="stretch")
+        left.container(key="idle_art").image(guide_gif(), width="stretch")
         with right:
             st.markdown(panel_html("Enroll with your camera",
                                    "Just look at the camera and slowly move your head in a circle. Photos are taken "
@@ -2089,7 +2111,7 @@ def page_recognize_auto(ids, names, vecs):
     if R["result"] is not None:                                   # a result is ready
         r = R["result"]
         if r.get("canvas") is not None:
-            left.image(r["canvas"], output_format="JPEG", width="stretch")
+            left.container(key="result_art").image(r["canvas"], output_format="JPEG", width="stretch")
         with right:
             if r["state"] == "granted":
                 st.markdown(card_html("granted", r["name"], "Welcome back", None, None, db_get_photo(r["uid"])), unsafe_allow_html=True)
@@ -2104,7 +2126,7 @@ def page_recognize_auto(ids, names, vecs):
             st.button("Scan again", type="primary", on_click=restart_stream, width="stretch")
         return
     if not R["active"]:
-        left.image(blank_canvas(), width="stretch")
+        left.container(key="idle_art").image(blank_canvas(), width="stretch")
         with right:
             st.markdown(panel_html("Ready when you are",
                                    "Press the button, allow the camera, and look at the screen. "
